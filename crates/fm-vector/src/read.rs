@@ -1318,6 +1318,16 @@ fn without_duplets(evs: &[Ev]) -> Option<Vec<Ev>> {
 /// (one line through the system, or one for the voice's staff and one for the piano's two). A
 /// stem ends where its notes are. The system's last barline, at its staves' right end, must be
 /// among them: where it is not, these are not its barlines.
+/// Whether the wide lines through a system's top staff (at `xs`) are its barlines: one stands
+/// past its first note and before its end. Not where the only one past the first note is the
+/// system's opening repeat sign, nor its closing double or final barline (where the bars are
+/// drawn as thin as the stems and the piece or a verse ends with a thick line: Finale's
+/// Cancionero Medinaceli, whose two systems so ended were each read as one bar).
+fn bars_drawn_wide(xs: &[f64], left: f64, right: f64, first_event: f64, sp: f64) -> bool {
+    xs.iter()
+        .any(|&x| x - left > 3.0 * sp && x >= first_event && x < right - 2.5 * sp)
+}
+
 fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64) -> Vec<f64> {
     let near = 0.15 * sp;
     let at_top = |y: f64| staves.iter().any(|s| (s.top() - y).abs() <= near);
@@ -2017,8 +2027,7 @@ fn read_system(
         })
         .map(|v| (v.x * 10.0).round() / 10.0)
         .collect();
-    // (none past the first note: the only wide line is the system's opening repeat sign)
-    if !xs.iter().any(|&x| x - left > 3.0 * sp && x >= first_event) {
+    if !bars_drawn_wide(&xs, left, right, first_event, sp) {
         xs.extend(full_height_lines(pg, mine, sp, left, right));
     }
     xs.extend(thinner_than_stems(pg, mine, sp, left, right));
@@ -5808,6 +5817,16 @@ mod tests {
             glyph(0xE522, 13.0, 14.0, 50.0),
         ];
         assert_eq!(dynamic_words(gs.iter().collect(), 1.0).len(), 2);
+    }
+
+    #[test]
+    fn a_closing_thick_line_alone_does_not_make_the_bars_wide() {
+        // a system from 0 to 100, its first note at 10, a staff space 1
+        assert!(bars_drawn_wide(&[40.0, 99.5], 0.0, 100.0, 10.0, 1.0));
+        // its final barline's thick line, and nothing else wide: its bars are the thin lines
+        assert!(!bars_drawn_wide(&[99.5], 0.0, 100.0, 10.0, 1.0));
+        // an opening repeat sign, before the first note: the same
+        assert!(!bars_drawn_wide(&[8.0, 99.5], 0.0, 100.0, 10.0, 1.0));
     }
 
     #[test]
