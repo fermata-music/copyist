@@ -635,6 +635,30 @@ fn upright_fill(pts: &[(f64, f64)]) -> Option<VLine> {
     })
 }
 
+/// A level line drawn as a thin filled rectangle (as `upright_fill`, on its side): some programs
+/// fill a staff's lines so, each a box 0.4 pt deep (a MuseScore 3 export, Qt's PDF writer).
+fn level_fill(pts: &[(f64, f64)]) -> Option<HLine> {
+    if !(4..=5).contains(&pts.len()) {
+        return None;
+    }
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for &(x, y) in pts {
+        (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+    }
+    let (w, h) = (x1 - x0, y1 - y0);
+    let e = 0.02 * h.max(0.5);
+    let cornered = pts.iter().all(|&(x, y)| {
+        ((x - x0).abs() < e || (x - x1).abs() < e) && ((y - y0).abs() < e || (y - y1).abs() < e)
+    });
+    // (thinner than a beam, which is filled too)
+    (cornered && h > 0.0 && h <= 1.2 && w >= 8.0 * h).then_some(HLine {
+        x0,
+        x1,
+        y: (y0 + y1) / 2.0,
+        w: h,
+    })
+}
+
 /// The stroked lines without those that only outline a filled upright line (a stem filled and
 /// then stroked with a hairline is one stem, as wide as its fill), and the filled ones.
 fn with_upright_fills(stroked: Vec<VLine>, fills: Vec<VLine>) -> Vec<VLine> {
@@ -697,7 +721,13 @@ impl Collect {
                 grown(&mut pts, o.w / 2.0);
                 self.polys.push(pts);
             }
-            (None, _) => self.polys.push(pts),
+            // a level line filled with nothing round it (with a line round it, that line is
+            // already its lines)
+            (None, None) => match level_fill(&pts) {
+                Some(l) => self.hlines.push(l),
+                None => self.polys.push(pts),
+            },
+            (None, Some(_)) => self.polys.push(pts),
         }
     }
 
@@ -1709,6 +1739,35 @@ mod tests {
         dev.filled(corners(beam), beam, round);
         assert_eq!(dev.hlines.len(), 3);
         assert_eq!(dev.polys[2], corners(beam));
+    }
+
+    #[test]
+    fn a_staff_line_filled_as_a_thin_box_is_a_line() {
+        // a MuseScore 3 export (Qt's PDF writer): each of a staff's lines a box 0.41 deep, filled
+        let mut dev = Collect::default();
+        let line = Rect::new(71.43, 86.16, 538.31, 86.57);
+        let corners = |r: Rect| {
+            vec![
+                (r.x0, r.y0),
+                (r.x1, r.y0),
+                (r.x1, r.y1),
+                (r.x0, r.y1),
+                (r.x0, r.y0),
+            ]
+        };
+        dev.filled(corners(line), line, None);
+        assert_eq!(dev.hlines.len(), 1);
+        assert!(
+            (dev.hlines[0].y - 86.365).abs() < 1e-9
+                && dev.hlines[0].x0 == 71.43
+                && dev.hlines[0].x1 == 538.31
+        );
+        assert!(dev.polys.is_empty());
+        // a beam, level but thicker, stays a shape
+        let beam = Rect::new(147.7, 130.4, 216.4, 132.4);
+        dev.filled(corners(beam), beam, None);
+        assert_eq!(dev.hlines.len(), 1);
+        assert_eq!(dev.polys.len(), 1);
     }
 
     #[test]
