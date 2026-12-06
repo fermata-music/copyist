@@ -256,3 +256,103 @@ pub fn dump_system(bytes: &[u8], system: usize) -> Result<String, String> {
     }
     Ok(out)
 }
+
+/// Each page's drawing for another reader's use (homr-rs paints its segmentation from it), as
+/// JSON in the page's coordinates (points, y down): the staves, the music glyphs with their
+/// kind, the upright and level lines, and the beams' boxes. Not a reading: nothing is judged.
+pub fn layout_json(bytes: &[u8]) -> Result<String, String> {
+    let pages = page::read_pages(bytes)?;
+    let systems = layout::systems(&pages);
+    let f = |v: f64| format!("{v:.2}");
+    let mut out = Vec::new();
+    for (pi, p) in pages.iter().enumerate() {
+        // each system as its staves' top lines (they name the staves below)
+        let groups: Vec<String> = systems
+            .iter()
+            .filter(|s| s.page == pi)
+            .map(|s| {
+                let tops: Vec<String> = s.staves.iter().map(|st| f(st.top())).collect();
+                format!("[{}]", tops.join(","))
+            })
+            .collect();
+        let staves: Vec<String> = p
+            .staves()
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"lines\":[{}],\"left\":{},\"right\":{}}}",
+                    s.lines.iter().map(|&y| f(y)).collect::<Vec<_>>().join(","),
+                    f(s.left),
+                    f(s.right)
+                )
+            })
+            .collect();
+        let glyphs: Vec<String> = p
+            .glyphs
+            .iter()
+            .map(|g| {
+                let c = g.code;
+                let kind = if smufl::head(c).is_some() {
+                    "head"
+                } else if smufl::rest(c).is_some() {
+                    "rest"
+                } else if smufl::clef(c).is_some() {
+                    "clef"
+                } else if smufl::accidental(c).is_some() {
+                    "accidental"
+                } else if smufl::is_time(c) || smufl::time_digit(c).is_some() {
+                    "time"
+                } else if smufl::flag(c).is_some() {
+                    "flag"
+                } else if c == smufl::DOT {
+                    "dot"
+                } else {
+                    "other"
+                };
+                format!(
+                    "{{\"code\":{c},\"kind\":\"{kind}\",\"x0\":{},\"x1\":{},\"y\":{},\"size\":{}}}",
+                    f(g.x0),
+                    f(g.x1),
+                    f(g.y),
+                    f(g.size)
+                )
+            })
+            .collect();
+        let vlines: Vec<String> = p
+            .vlines
+            .iter()
+            .map(|l| format!("[{},{},{},{}]", f(l.x), f(l.y0), f(l.y1), f(l.w)))
+            .collect();
+        let hlines: Vec<String> = p
+            .hlines
+            .iter()
+            .map(|l| format!("[{},{},{},{}]", f(l.x0), f(l.x1), f(l.y), f(l.w)))
+            .collect();
+        let beams: Vec<String> = p
+            .polys
+            .iter()
+            .filter(|pts| !pts.is_empty())
+            .map(|pts| {
+                let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                for &(x, y) in pts {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+                format!("[{},{},{},{}]", f(x0), f(y0), f(x1), f(y1))
+            })
+            .collect();
+        out.push(format!(
+            "{{\"width\":{},\"systems\":[{}],\"staves\":[{}],\"glyphs\":[{}],\"vlines\":[{}],\"hlines\":[{}],\"beams\":[{}]}}",
+            f(p.width),
+            groups.join(","),
+            staves.join(","),
+            glyphs.join(","),
+            vlines.join(","),
+            hlines.join(","),
+            beams.join(",")
+        ));
+    }
+    Ok(format!("[{}]", out.join(",")))
+}
