@@ -254,6 +254,8 @@ pub fn main_glyph(family: Family, byte: u8, tall: bool) -> Option<Sym> {
         (Maestro | Either, 0x41) if tall => sym(0xE260),
         (Maestro | Either, 0x4E) if tall => sym(0xE261),
         (Maestro, 0x61) if tall => sym(0xE262),
+        // Finale's breve, square (two strokes either side of two bars)
+        (Maestro, 0xDD) => sym(0xE0A0),
         (Maestro | Either, 0x8D) => sym(0xE53B),
         (Maestro | Either, 0xAF) => sym(0xE529),
         // Finale's treble clef for a tenor, an 8 under it
@@ -550,6 +552,12 @@ mod tests {
             assert_eq!(main_glyph(f, 0xCF, false).unwrap().code, 0xE0A4);
             assert_eq!(main_glyph(f, 0xFA, false).unwrap().code, 0xE0A3);
         }
+        // Finale's square breve, its own: not a note in the other families
+        assert_eq!(
+            main_glyph(Family::Maestro, 0xDD, false).unwrap().code,
+            0xE0A0
+        );
+        assert!(main_glyph(Family::Opus, 0xDD, false).is_none_or(|g| g.code != 0xE0A0));
         assert_eq!(main_glyph(Family::Opus, 0x26, true).unwrap().code, 0xE050);
         assert_eq!(main_glyph(Family::Doremi, 0x47, true).unwrap().code, 0xE050);
         assert!(main_glyph(Family::Doremi, 0x26, true).is_none());
