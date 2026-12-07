@@ -170,6 +170,9 @@ pub fn dots_by_column(out: &[Ev], heads: &[Glyph], inside: &[Glyph], sp: f64) ->
             continue;
         }
         dots.sort_by(|a, b| a.y.total_cmp(&b.y));
+        // (two voices' dots printed one on the other, as Sibelius sets a unison's, are one
+        // place, as their heads are)
+        dots.dedup_by(|a, b| (a.x0 - b.x0).abs() < 0.1 * sp && (a.y - b.y).abs() < 0.1 * sp);
         // each choice of how many dots each chord has (none, one or two; a dotted chord dots
         // every head) whose heads the dots then match in order of height: how far off they stand
         let n = group.len();
@@ -716,6 +719,20 @@ mod tests {
         let out = [chord(100.0, &[25.0], false), chord(113.0, &[20.0], true)];
         let s = said(&out, &[dot(130.0, 20.0)]);
         assert_eq!((s[0].dots, s[1].dots), (Some(0), Some(1)));
+    }
+
+    #[test]
+    fn two_voices_dots_printed_one_on_the_other_are_one_dot() {
+        // a unison, one head with a stem up and a stem down, each voice's dot printed on the
+        // other's (Sibelius): read as the one dot the head shows, not two that fit no head
+        let out = [chord(100.0, &[20.0], false), chord(100.0, &[20.0], true)];
+        let one = said(&out, &[dot(117.0, 15.0)]);
+        let two = said(&out, &[dot(117.0, 15.0), dot(117.0, 15.0)]);
+        assert_ne!(two[0].doubt, Some(DOTS_UNFIT));
+        assert_eq!(
+            two.iter().map(|d| (d.dots, d.doubt)).collect::<Vec<_>>(),
+            one.iter().map(|d| (d.dots, d.doubt)).collect::<Vec<_>>()
+        );
     }
 
     #[test]
