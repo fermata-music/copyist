@@ -254,8 +254,10 @@ pub fn main_glyph(family: Family, byte: u8, tall: bool) -> Option<Sym> {
         (Maestro | Either, 0x41) if tall => sym(0xE260),
         (Maestro | Either, 0x4E) if tall => sym(0xE261),
         (Maestro, 0x61) if tall => sym(0xE262),
-        // Finale's breve, square (two strokes either side of two bars)
+        // breves: Finale's square one (two strokes either side of two bars), and Sibelius's
+        // (a whole note's head between two strokes either side)
         (Maestro, 0xDD) => sym(0xE0A0),
+        (Opus, 0x57) => sym(0xE0A0),
         (Maestro | Either, 0x8D) => sym(0xE53B),
         (Maestro | Either, 0xAF) => sym(0xE529),
         // Finale's treble clef for a tenor, an 8 under it
@@ -558,6 +560,7 @@ mod tests {
             0xE0A0
         );
         assert!(main_glyph(Family::Opus, 0xDD, false).is_none_or(|g| g.code != 0xE0A0));
+        assert_eq!(main_glyph(Family::Opus, 0x57, false).unwrap().code, 0xE0A0);
         assert_eq!(main_glyph(Family::Opus, 0x26, true).unwrap().code, 0xE050);
         assert_eq!(main_glyph(Family::Doremi, 0x47, true).unwrap().code, 0xE050);
         assert!(main_glyph(Family::Doremi, 0x26, true).is_none());
