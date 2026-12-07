@@ -407,6 +407,8 @@ pub fn special_glyph(byte: u8, tall: bool) -> Option<Sym> {
         0x45 | 0x46 if !tall => small(0xE0A3),
         0x21 | 0xA1 | 0xB0 => small(0xE240),
         0x22 | 0xA2 => small(0xE241),
+        // a breve rest, a block filling a space
+        0xF2 => sym(0xE4E2),
         _ => None,
     }
 }
@@ -550,6 +552,8 @@ mod tests {
             assert_eq!(main_glyph(f, 0xCF, false).unwrap().code, 0xE0A4);
             assert_eq!(main_glyph(f, 0xFA, false).unwrap().code, 0xE0A3);
         }
+        // Opus Special's breve rest
+        assert_eq!(special_glyph(0xF2, false).unwrap().code, 0xE4E2);
         assert_eq!(main_glyph(Family::Opus, 0x26, true).unwrap().code, 0xE050);
         assert_eq!(main_glyph(Family::Doremi, 0x47, true).unwrap().code, 0xE050);
         assert!(main_glyph(Family::Doremi, 0x26, true).is_none());
