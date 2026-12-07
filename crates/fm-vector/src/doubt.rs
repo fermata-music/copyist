@@ -169,10 +169,11 @@ pub fn dots_by_column(out: &[Ev], heads: &[Glyph], inside: &[Glyph], sp: f64) ->
         if dots.is_empty() || first - right > 1.4 * sp || last < right {
             continue;
         }
-        dots.sort_by(|a, b| a.y.total_cmp(&b.y));
+        dots.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x0.total_cmp(&b.x0)));
         // (two voices' dots printed one on the other, as Sibelius sets a unison's, are one
-        // place, as their heads are)
-        dots.dedup_by(|a, b| (a.x0 - b.x0).abs() < 0.1 * sp && (a.y - b.y).abs() < 0.1 * sp);
+        // place, as their heads are: only where they are the same, as unclaimed_dots matches
+        // a dot taken by its place)
+        dots.dedup_by(|a, b| key(a) == key(b));
         // each choice of how many dots each chord has (none, one or two; a dotted chord dots
         // every head) whose heads the dots then match in order of height: how far off they stand
         let n = group.len();
