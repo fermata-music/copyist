@@ -219,6 +219,49 @@ impl Picture {
 }
 
 /// The pages of a PDF, read. An error when the file is not a PDF it can open.
+/// Every font of a PDF as the reader takes it, a line a glyph: the font's key, what part the
+/// reader gives the font (none: its glyphs are letters), the glyph's code, how often it is set,
+/// its outline's signature, and the font and byte `shapes.rs` knows that signature as. For a
+/// music font the reader does not know, or knows only in part.
+pub fn fonts_as_taken(bytes: &[u8]) -> Result<String, String> {
+    let pdf = hayro_syntax::Pdf::new(bytes.to_vec())
+        .map_err(|e| format!("not a PDF it can open ({e:?})"))?;
+    let cache = InterpreterCache::new();
+    let named = Rc::new(lilypond::glyphs(&pdf));
+    let mut devs = Vec::new();
+    for page in pdf.pages().iter() {
+        let (w, h) = page.render_dimensions();
+        let t = Affine::new(page.initial_transform(true).as_coeffs());
+        let mut ctx = Context::new(
+            t,
+            Rect::new(0.0, 0.0, w as f64, h as f64),
+            &cache,
+            pdf.xref(),
+            InterpreterSettings::default(),
+        );
+        let mut dev = Collect {
+            named: named.clone(),
+            ..Collect::default()
+        };
+        interpret_page(page, &mut ctx, &mut dev);
+        devs.push(dev);
+    }
+    let fonts = font_roles(devs.iter());
+    let mut seen: BTreeMap<(u128, u32, u64), usize> = BTreeMap::new();
+    for g in devs.iter().flat_map(|d| d.drawn.iter()) {
+        *seen.entry((g.font, g.code, g.sig)).or_default() += 1;
+    }
+    let mut out = String::new();
+    for ((font, code, sig), n) in seen {
+        out.push_str(&format!(
+            "font {font:x}\t{:?}\tcode {code}\t{n}\t0x{sig:016X}\t{:?}\n",
+            fonts.get(&font),
+            shapes::by_shape(sig)
+        ));
+    }
+    Ok(out)
+}
+
 pub fn read_pages(bytes: &[u8]) -> Result<Vec<Page>, String> {
     let pdf = hayro_syntax::Pdf::new(bytes.to_vec())
         .map_err(|e| format!("not a PDF it can open ({e:?})"))?;
@@ -427,6 +470,7 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
     let heads = |gs: &[&Drawn], d: Decoding| heads_of(gs, d, legacy::is_head);
     // the music fonts first: their decoding is the companions' too
     let mut doc_decoding = None;
+    let mut doc_family = Family::Either;
     let mut doc_capella = false;
     for (&key, gs) in &by_font {
         if key == TYPE3 || out.contains_key(&key) {
@@ -470,6 +514,7 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
             if n > 0 {
                 out.insert(key, (Role::Main(f), best));
                 doc_decoding = Some(best);
+                doc_family = f;
                 doc_capella |= f == Family::Capella;
             }
         }
@@ -518,7 +563,31 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
                     Role::Companion
                 })
             }
-            None => None,
+            // no name, and plain codes: a second copy of the music font with a few glyphs and
+            // no noteheads (its clefs, where a printer driver sets a font's other size apart),
+            // where every glyph it sets is known by its outline as a music font's of that code.
+            // A text font's `&` is no clef's outline
+            None => {
+                let known = |g: &&Drawn| {
+                    let uni = g.chars.first().map_or(0, |&c| c as u32);
+                    matches!(
+                        shapes::by_shape(g.sig),
+                        Some((Role::Main(_), b)) if d.byte(g.code, uni) == Some(b)
+                    )
+                };
+                // or it sets nothing but that font's clefs, a tall one among them (an older
+                // version of the font, whose outlines are in no table: no text font sets only
+                // `&`, `?`, `B` and `V`, and its `&` is no taller than its letters)
+                let clef = |g: &&Drawn| {
+                    let uni = g.chars.first().map_or(0, |&c| c as u32);
+                    d.byte(g.code, uni)
+                        .and_then(|b| legacy::main_glyph(doc_family, b, g.high > 0.4))
+                        .is_some_and(|sym| smufl::clef(sym.code).is_some())
+                };
+                let clefs = gs.iter().all(clef) && gs.iter().any(|g| g.high > 1.2);
+                (!gs.is_empty() && (gs.iter().all(known) || clefs))
+                    .then_some(Role::Main(doc_family))
+            }
         };
         if let Some(r) = role {
             out.insert(key, (r, d));
@@ -696,6 +765,80 @@ fn bundles(lines: Vec<(f64, f64, f64, f64)>) -> Vec<(f64, f64, f64, f64)> {
     out.into_iter()
         .map(|(_, from, to, first, last, w)| (from, to, (first + last) / 2.0, last - first + w))
         .collect()
+}
+
+/// A slanted line as stroked: its ends (the left first) and its width.
+type Slant = (f64, f64, f64, f64, f64);
+
+/// The level lines with each bundle of hairlines made one line, the slanted lines, and the
+/// beams among them: where a driver draws a line as a bundle of strokes it draws a beam so too,
+/// level or slanted, and a bundle over 1.2 thick is no line but a filled bar (as a level box
+/// filled is a line up to 1.2 deep: `level_fill`). Those are given as shapes, as a beam filled
+/// is, and are not among the lines. A line stroked thick in one piece stays the line it was.
+fn bundled_beams(
+    hlines: Vec<HLine>,
+    diagonals: Vec<Slant>,
+) -> (Vec<HLine>, Vec<Slant>, Vec<Vec<(f64, f64)>>) {
+    let mut beams = Vec::new();
+    let bundled = bundled_h(hlines.clone());
+    let level: Vec<HLine> = bundled
+        .into_iter()
+        .filter(|l| {
+            let bar = l.w > 1.2 && !hlines.contains(l);
+            if bar {
+                let (y0, y1) = (l.y - l.w / 2.0, l.y + l.w / 2.0);
+                beams.push(vec![(l.x0, y0), (l.x1, y0), (l.x1, y1), (l.x0, y1)]);
+            }
+            !bar
+        })
+        .collect();
+    // slanted strokes of one length and one slant, each just under the last
+    let q = |v: f64| (v * 20.0).round() as i64;
+    let mut order: Vec<usize> = (0..diagonals.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (diagonals[a], diagonals[b]);
+        (q(a.0), q(a.2), q(a.3 - a.1))
+            .cmp(&(q(b.0), q(b.2), q(b.3 - b.1)))
+            .then(a.1.total_cmp(&b.1))
+    });
+    let mut taken = vec![false; diagonals.len()];
+    let mut k = 0;
+    while k < order.len() {
+        let first = diagonals[order[k]];
+        let mut n = k + 1;
+        while n < order.len() {
+            let (last, d) = (diagonals[order[n - 1]], diagonals[order[n]]);
+            let same = (d.0 - first.0).abs() < 0.05
+                && (d.2 - first.2).abs() < 0.05
+                && ((d.3 - d.1) - (first.3 - first.1)).abs() < 0.05
+                && (d.1 - last.1).abs() <= last.4.max(d.4) + 0.02;
+            if !same {
+                break;
+            }
+            n += 1;
+        }
+        let last = diagonals[order[n - 1]];
+        if n - k >= 3 && last.1 - first.1 + first.4 > 1.2 {
+            let h = first.4 / 2.0;
+            beams.push(vec![
+                (first.0, first.1 - h),
+                (first.2, first.3 - h),
+                (last.2, last.3 + h),
+                (last.0, last.1 + h),
+            ]);
+            for &i in &order[k..n] {
+                taken[i] = true;
+            }
+        }
+        k = n;
+    }
+    let slanted = diagonals
+        .into_iter()
+        .zip(taken)
+        .filter(|(_, t)| !t)
+        .map(|(d, _)| d)
+        .collect();
+    (level, slanted, beams)
 }
 
 fn bundled_h(lines: Vec<HLine>) -> Vec<HLine> {
@@ -1091,7 +1234,7 @@ impl Collect {
             .retain(|d| on(d.0, d.2, d.1.min(d.3), d.1.max(d.3)));
     }
 
-    fn into_page(self, width: f64) -> Page {
+    fn into_page(mut self, width: f64) -> Page {
         let mut counts: HashMap<i64, usize> = HashMap::new();
         for g in self.glyphs.iter().filter(|g| smufl::head(g.code).is_some()) {
             *counts.entry(g.size.round() as i64).or_default() += 1;
@@ -1131,16 +1274,18 @@ impl Collect {
         }
         // (lengths in points, for a page whose noteheads are their usual size: scaled with them)
         let frames = frames_of(&vlines, if size > 0.0 { size / 20.0 } else { 1.0 });
+        let (hlines, diagonals, beams) = bundled_beams(self.hlines, self.diagonals);
+        self.polys.extend(beams);
         Page {
             frames,
             width,
             glyphs: self.glyphs,
             letters: self.letters,
-            hlines: bundled_h(self.hlines),
+            hlines,
             vlines,
             polys: self.polys,
             curves: self.curves,
-            diagonals: self.diagonals,
+            diagonals,
             dashed: self.dashed,
             kerned: None,
             size,
@@ -1847,6 +1992,37 @@ mod tests {
         dev.filled(corners(beam), beam, round);
         assert_eq!(dev.hlines.len(), 3);
         assert_eq!(dev.polys[2], corners(beam));
+    }
+
+    #[test]
+    fn a_thick_bundle_of_strokes_is_a_beam_level_or_slanted() {
+        // a level beam as eight strokes 0.24 wide and 0.24 apart; a slanted one; a staff's line
+        // (two strokes) stays a line; a line stroked 1.9 wide in one piece stays a line
+        let h = |x0: f64, x1: f64, y: f64, w: f64| HLine { x0, x1, y, w };
+        let mut hlines: Vec<HLine> = (0..8)
+            .map(|k| h(190.1, 208.8, 243.6 + 0.24 * k as f64, 0.24))
+            .collect();
+        hlines.extend([h(44.9, 567.2, 292.16, 0.24), h(44.9, 567.2, 292.40, 0.24)]);
+        hlines.push(h(300.0, 340.0, 500.0, 1.9));
+        let slants: Vec<Slant> = (0..8)
+            .map(|k| {
+                (
+                    194.0,
+                    76.9 + 0.24 * k as f64,
+                    212.7,
+                    75.0 + 0.24 * k as f64,
+                    0.24,
+                )
+            })
+            .chain([(400.0, 90.0, 430.0, 80.0, 0.5)])
+            .collect();
+        let (level, slanted, beams) = bundled_beams(hlines, slants);
+        assert_eq!(level.len(), 2);
+        assert!(level.iter().any(|l| (l.w - 0.48).abs() < 1e-9));
+        assert!(level.iter().any(|l| l.w == 1.9));
+        assert_eq!(slanted, vec![(400.0, 90.0, 430.0, 80.0, 0.5)]);
+        assert_eq!(beams.len(), 2);
+        assert!(beams.iter().all(|b| b.len() == 4));
     }
 
     #[test]

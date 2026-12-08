@@ -174,6 +174,12 @@ pub fn describe_layout(bytes: &[u8]) -> Result<String, String> {
     Ok(out)
 }
 
+/// Every font as the reader takes it (`page::fonts_as_taken`).
+#[doc(hidden)]
+pub fn dump_fonts(bytes: &[u8]) -> Result<String, String> {
+    page::fonts_as_taken(bytes)
+}
+
 /// What a page (1-based) holds before any staff is looked for, for a PDF refused as having no
 /// staves: how many of each kind of thing, and the longest level lines and widest straight-edged
 /// shapes, which is where a staff's lines are if they are anywhere.
