@@ -356,3 +356,23 @@ pub fn layout_json(bytes: &[u8]) -> Result<String, String> {
     }
     Ok(format!("[{}]", out.join(",")))
 }
+
+#[cfg(test)]
+mod tests {
+    const PDF: &[u8] = include_bytes!("../tests/fixtures/small.pdf");
+
+    #[test]
+    fn the_layout_has_each_pages_staves_and_noteheads() {
+        let json = super::layout_json(PDF).unwrap();
+        let pages = super::page::read_pages(PDF).unwrap();
+        let staves: usize = pages.iter().map(|p| p.staves().len()).sum();
+        let heads = (pages.iter().flat_map(|p| &p.glyphs))
+            .filter(|g| super::smufl::head(g.code).is_some())
+            .count();
+        assert!(staves > 0 && heads > 0);
+        assert!(json.starts_with("[{\"width\":") && json.ends_with("}]"));
+        assert_eq!(json.matches("{\"width\":").count(), pages.len());
+        assert_eq!(json.matches("{\"lines\":[").count(), staves);
+        assert_eq!(json.matches("\"kind\":\"head\"").count(), heads);
+    }
+}
