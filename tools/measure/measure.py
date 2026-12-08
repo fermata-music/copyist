@@ -329,6 +329,20 @@ def key_as_printed(kroot, rroot, ks, kbars, rs, rbars):
     return out, said
 
 
+# Programs that make MusicXML by reading a PDF or a scan: what they write is another reader's
+# reading of the page, not what the page was engraved from.
+READERS = ("PDFtoMusic", "SmartScore", "SharpEye", "PhotoScore", "Audiveris", "capella-scan", "ScanScore", "PlayScore")
+
+
+def read_by(root):
+    """The PDF or scan reader a key says wrote it, if one did."""
+    for sw in root.iter("software"):
+        for r in READERS:
+            if r.lower() in (sw.text or "").lower():
+                return r
+    return None
+
+
 def score(style, notes=True):
     out, back = sub("out", style), sub("back", style)
     tally = marks_py.Tally()
@@ -354,7 +368,11 @@ def score(style, notes=True):
         nsb = len(kbars) * len(ks)
         c = collections.Counter()
         line = next((l for l in text.splitlines() if l.startswith(("read", "refused"))), "crash")
-        if not line.startswith("read"):
+        if read_by(kroot):
+            # (told by the key's own word, before anything is compared)
+            c["unkeyed"] = nsb
+            status = f"not compared: its key was read from the page by {read_by(kroot)}"
+        elif not line.startswith("read"):
             c["refused"] = nsb
             w = re.sub(r"refused after [\d.]+m?s: ", "", line)
             w = re.sub(r"system \d+ \(page \d+\): ", "", w)
@@ -414,7 +432,8 @@ def score(style, notes=True):
         if status == "read" and not c["wrong"] and not c["unread"]:
             tot["scores whole and right"] += 1
         per_kind[kinds[i]].update(c)
-        rows.append((i, kinds[i], status, c["right"], c["wrong"], c["unread"], c["refused"] + c["misaligned"] + c["miscounted"]))
+        rows.append((i, kinds[i], status, c["right"], c["wrong"], c["unread"],
+                     c["refused"] + c["misaligned"] + c["miscounted"] + c["unkeyed"]))
     tally.write(sub("marks", style), wrong=not KEPT)
     if not notes:
         tally.print()
@@ -428,7 +447,7 @@ def score(style, notes=True):
     with open(sub("miscounted", style) + ".tsv", "w", encoding="utf-8") as o:
         for r in miscounted:
             o.write("\t".join(str(x) for x in r) + "\n")
-    sb = tot["right"] + tot["wrong"] + tot["unread"] + tot["refused"] + tot["misaligned"] + tot["miscounted"]
+    sb = tot["right"] + tot["wrong"] + tot["unread"] + tot["refused"] + tot["misaligned"] + tot["miscounted"] + tot["unkeyed"]
     given = tot["right"] + tot["wrong"]
     print(f"scores: {tot['scores']} ({tot['scores read']} read, {tot['scores whole and right']} whole and right, "
           f"{tot['scores refused']} refused, {tot['scores misaligned']} misaligned)")
@@ -440,6 +459,8 @@ def score(style, notes=True):
         print(f"  refused    {tot['refused']:6}  {100 * tot['refused'] / sb:5.1f}%  (the whole score refused)")
         print(f"  miscounted {tot['miscounted']:6}  {100 * tot['miscounted'] / sb:5.1f}%  (a bar of the key the reading has no bar for; {tot['scores miscounted']} scores)")
         print(f"  misaligned {tot['misaligned']:6}  {100 * tot['misaligned'] / sb:5.1f}%  (staves counted otherwise)")
+        if tot["unkeyed"]:
+            print(f"  not keyed  {tot['unkeyed']:6}  {100 * tot['unkeyed'] / sb:5.1f}%  (the key is another reader's reading of the page; {tot['scores not compared']} scores)")
     if tot["extra"]:
         print(f"  and {tot['extra']} staves' bars the reading has that the key has not (bars it made of one)")
     if given:

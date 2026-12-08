@@ -443,6 +443,11 @@ pub fn marks_glyph(byte: u8, tall: bool) -> Option<Sym> {
         0x73 => sym(0xE524),
         0x7A => sym(0xE525),
         0x30..=0x39 => sym(0xE880 + (byte - 0x30) as u32),
+        // the flat and the sharp an edition sets over a note (musica ficta): they stand on
+        // their origin as letters do, where SMuFL's have theirs at the flat's bowl and the
+        // sharp's middle
+        0x62 => risen(0xE260, 0.2),
+        0x23 => risen(0xE262, 0.37),
         _ => None,
     }
 }
@@ -578,6 +583,9 @@ mod tests {
             main_glyph(Family::Maestro, 0x46, true).unwrap().code,
             0xE52D
         );
+        // Opus Text's flat and sharp, as set over a note
+        assert_eq!(marks_glyph(0x62, false).unwrap().code, 0xE260);
+        assert_eq!(marks_glyph(0x23, false).unwrap().code, 0xE262);
         // a small f is Opus Special's grace notehead, a tall one Opus Text's forte
         assert_eq!(special_glyph(0x66, false).unwrap().scale, 0.6);
         assert!(special_glyph(0x66, true).is_none());
