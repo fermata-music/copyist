@@ -47,6 +47,9 @@ pub enum Family {
     /// NoteWorthy Composer's fonts (NWC2STDA, NWCV15), a layout of their own: `a` and `b` the
     /// clefs, `i` `j` `k` the whole, half and black noteheads, `d` `e` `f` the accidentals.
     NoteWorthy,
+    /// Encore's Anastasia: Sonata's bytes for the noteheads, clefs and accidentals, with the
+    /// staff, the barlines, the stems and the ledger lines set as glyphs too (`encore_line`).
+    Encore,
     /// A font with no name: what Opus and Maestro agree on, and each one's own where the other
     /// has nothing.
     Either,
@@ -216,6 +219,9 @@ pub fn role_by_name(name: &str) -> Option<Role> {
     if has("doremi") {
         return Some(Role::Main(Family::Doremi));
     }
+    if has("anastasia") {
+        return Some(Role::Main(Family::Encore));
+    }
     if n.starts_with("nwc") || has("noteworthy") {
         return Some(Role::Main(Family::NoteWorthy));
     }
@@ -231,6 +237,9 @@ pub fn main_glyph(family: Family, byte: u8, tall: bool) -> Option<Sym> {
     }
     if family == NoteWorthy {
         return noteworthy_glyph(byte);
+    }
+    if family == Encore {
+        return encore_glyph(byte);
     }
     // what the family has of its own comes first
     let own = match (family, byte) {
@@ -328,6 +337,79 @@ pub fn main_glyph(family: Family, byte: u8, tall: bool) -> Option<Sym> {
         0x2A => sym(0xE655),
         0x25 => sym(0xE047),
         0xDE => sym(0xE048),
+        _ => None,
+    }
+}
+
+/// The noteheads of Encore's font: Sonata's, and a second black head at 0xF6.
+pub fn is_encore_head(byte: u8) -> bool {
+    matches!(byte, 0xCF | 0xF6 | 0xFA | 0x77)
+}
+
+/// A line Encore sets as a glyph of its music font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EncoreLine {
+    /// A piece of the staff, an em long: five lines from the origin up, a space (a quarter of
+    /// the em) apart.
+    Staff,
+    /// A barline, the staff's height from the origin up.
+    Bar,
+    /// A piece of a stem, 0.259 em long, up from the origin or down from it.
+    StemUp,
+    StemDown,
+    /// A ledger line, half an em long, at the origin.
+    Ledger,
+}
+
+/// The line a byte of Encore's font draws, if it draws one.
+pub fn encore_line(byte: u8) -> Option<EncoreLine> {
+    match byte {
+        0x3D => Some(EncoreLine::Staff),
+        0x6C | 0xD2 | 0xD3 => Some(EncoreLine::Bar),
+        0xC7 => Some(EncoreLine::StemUp),
+        0xC8 => Some(EncoreLine::StemDown),
+        0x5F => Some(EncoreLine::Ledger),
+        _ => None,
+    }
+}
+
+/// The SMuFL glyph of a byte of Encore's font. Its clefs have their origin on the staff's
+/// bottom line, and its flags at their note's head, the stem's length (3.5 spaces) off the
+/// stem's end, where SMuFL's origin is. Every entry was seen in a score.
+fn encore_glyph(byte: u8) -> Option<Sym> {
+    let at = |code: u32, rise: f64, shift: f64| {
+        Some(Sym {
+            code,
+            scale: 1.0,
+            rise,
+            shift,
+        })
+    };
+    match byte {
+        0x77 => sym(0xE0A2),
+        0xFA => sym(0xE0A3),
+        0xCF | 0xF6 => sym(0xE0A4),
+        0x26 => risen(0xE050, 0.25),
+        0x3F => risen(0xE062, 0.75),
+        0x62 => sym(0xE260),
+        0x6E => sym(0xE261),
+        0x23 => sym(0xE262),
+        0x2E => sym(DOT_BY_PLACE),
+        // flags: for a stem up, right of the head; for a stem down, under it
+        0x6A => at(0xE240, 0.874, 0.282),
+        0x6B => at(0xE242, 0.874, 0.282),
+        0x4A => at(0xE241, -0.874, 0.0),
+        0x4B => at(0xE243, -0.874, 0.0),
+        // rests: the whole rest hangs from the line a space over its origin
+        0xB7 => risen(0xE4E3, 0.25),
+        0xEE => sym(0xE4E4),
+        0xCE => sym(0xE4E5),
+        0xE4 => sym(0xE4E6),
+        0x63 => sym(0xE08A),
+        0x43 => sym(0xE08B),
+        // the 8 under a clef an octave off
+        0xA5 => sym(0xE888),
+        0x2C => sym(0xE4CE),
         _ => None,
     }
 }
@@ -581,6 +663,24 @@ mod tests {
         // nothing as large as a letter is a dot, and Opus Special's small flags are not read
         assert!(companion_glyph(0xAA, 0.5).is_none());
         assert!(companion_glyph(0x21, 0.42).is_none());
+    }
+
+    #[test]
+    fn encore_s_font_sets_its_lines_as_glyphs() {
+        assert_eq!(
+            role_by_name("PBPJLP+Anastasia"),
+            Some(Role::Main(Family::Encore))
+        );
+        let g = |b: u8| main_glyph(Family::Encore, b, false).map(|s| s.code);
+        assert_eq!(
+            (g(0xCF), g(0xF6), g(0xFA), g(0x77)),
+            (Some(0xE0A4), Some(0xE0A4), Some(0xE0A3), Some(0xE0A2))
+        );
+        // the staff, a barline and a stem's piece are lines, not glyphs
+        assert_eq!(encore_line(0x3D), Some(EncoreLine::Staff));
+        assert_eq!(encore_line(0x6C), Some(EncoreLine::Bar));
+        assert_eq!(encore_line(0xC7), Some(EncoreLine::StemUp));
+        assert_eq!((encore_line(0xCF), g(0x3D)), (None, None));
     }
 
     #[test]

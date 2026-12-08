@@ -1534,7 +1534,9 @@ fn bars_drawn_wide(xs: &[f64], left: f64, right: f64, first_event: f64, sp: f64)
 /// stem ends where its notes are. The system's last barline, at its staves' right end, must be
 /// among them: where it is not, these are not its barlines.
 fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64) -> Vec<f64> {
-    let near = 0.15 * sp;
+    // (a quarter of a space: Encore's barlines, set as glyphs from the system's foot up, end
+    // that far short of a top staff set a little off the glyphs' grid)
+    let near = 0.25 * sp;
     let at_top = |y: f64| staves.iter().any(|s| (s.top() - y).abs() <= near);
     let at_bottom = |y: f64| staves.iter().any(|s| (s.bottom() - y).abs() <= near);
     let mut by_x: BTreeMap<i64, Vec<&crate::page::VLine>> = BTreeMap::new();

@@ -493,6 +493,7 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
         // (a font whose name says it has a layout of its own has its noteheads at its bytes)
         let its_head: fn(u8) -> bool = match named {
             Some(Role::Main(Family::NoteWorthy)) => legacy::is_noteworthy_head,
+            Some(Role::Main(Family::Encore)) => legacy::is_encore_head,
             _ => legacy::is_head,
         };
         let (mut best, mut n) = legacy::DECODINGS
@@ -500,6 +501,12 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
             .map(|&d| (d, heads_of(gs, d, its_head)))
             .max_by_key(|&(_, n)| n)
             .unwrap();
+        // (Encore's font where its codes are its bytes: the Unicode a PDF writer then gives
+        // its glyphs is of another encoding, and names a stem's piece a notehead)
+        let coded = heads_of(gs, Decoding::Code, its_head);
+        if named == Some(Role::Main(Family::Encore)) && coded >= 8 {
+            (best, n) = (Decoding::Code, coded);
+        }
         // a font with no name that sets more of the capella layout's noteheads than of Sonata's
         let capella = legacy::DECODINGS
             .iter()
@@ -974,6 +981,8 @@ impl Collect {
     /// Every glyph drawn, as a music glyph or as letters, by its font.
     fn sort_glyphs(&mut self, fonts: &Fonts) {
         let mut dots: Vec<Glyph> = Vec::new();
+        // (the pieces of Encore's staves, an em each: a staff's line is its pieces end to end)
+        let mut encore_staff: Vec<HLine> = Vec::new();
         let lily = self.drawn.iter().any(|g| g.named.is_some());
         let lily_heads = if lily { self.named_head_size() } else { 0.0 };
         for g in std::mem::take(&mut self.drawn) {
@@ -1037,6 +1046,41 @@ impl Collect {
             let Some((role, byte)) = named else {
                 continue;
             };
+            // Encore sets the staff, the barlines and the stems as glyphs: lines here
+            if let (Role::Main(Family::Encore), Some(line)) = (role, legacy::encore_line(byte)) {
+                let (x, y, em) = (g.x0, g.y, g.size);
+                // (as wide as the font draws them: a barline 0.025 em, a stem 0.018)
+                let upright = |x: f64, y0: f64, y1: f64, w: f64| VLine { x, y0, y1, w };
+                match line {
+                    legacy::EncoreLine::Staff => encore_staff.extend((0..5).map(|k| HLine {
+                        x0: x,
+                        x1: x + 1.011 * em,
+                        y: y - 0.25 * em * k as f64,
+                        w: 0.018 * em,
+                    })),
+                    legacy::EncoreLine::Ledger => self.hlines.push(HLine {
+                        x0: x,
+                        x1: x + 0.5 * em,
+                        y,
+                        w: 0.018 * em,
+                    }),
+                    legacy::EncoreLine::Bar => {
+                        let at = g.x1_ink - 0.0125 * em;
+                        // (its ink reaches half a line's width past the staff's outer lines)
+                        self.vlines
+                            .push(upright(at, y - 1.009 * em, y + 0.009 * em, 0.025 * em));
+                    }
+                    legacy::EncoreLine::StemUp => {
+                        let at = g.x1_ink - 0.009 * em;
+                        self.vlines.push(upright(at, y - 0.259 * em, y, 0.018 * em));
+                    }
+                    legacy::EncoreLine::StemDown => {
+                        let at = g.x1_ink - 0.009 * em;
+                        self.vlines.push(upright(at, y, y + 0.259 * em, 0.018 * em));
+                    }
+                }
+                continue;
+            }
             let tall = g.high > 0.4;
             let sym = match role {
                 Role::MScore(f, _) => mscore::glyph(f, c as u32),
@@ -1077,6 +1121,21 @@ impl Collect {
                 self.glyphs.push(glyph);
             }
         }
+        encore_staff.sort_by(|a, b| {
+            ((a.y * 20.0).round() as i64)
+                .cmp(&((b.y * 20.0).round() as i64))
+                .then(a.x0.total_cmp(&b.x0))
+        });
+        let mut joined: Vec<HLine> = Vec::new();
+        for l in encore_staff {
+            match joined.last_mut() {
+                Some(p) if (p.y - l.y).abs() < 0.05 && l.x0 <= p.x1 + 0.5 * l.w => {
+                    p.x1 = p.x1.max(l.x1)
+                }
+                _ => joined.push(l),
+            }
+        }
+        self.hlines.extend(joined);
         // a dot is an augmentation dot just right of a notehead, a rest or another such dot, at
         // its height or half a space off it; else a staccato dot
         dots.sort_by(|a, b| a.x0.total_cmp(&b.x0));

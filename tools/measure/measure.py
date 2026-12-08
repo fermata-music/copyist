@@ -343,6 +343,29 @@ def read_by(root):
     return None
 
 
+def staves_as_printed(kbars, rbars, ks, rs):
+    """The key's staves in the page's order, where the key has its parts in another (a key made
+    from an edition's own file may list the voices otherwise than the page stacks them). Each
+    staff of the reading is given the key's staff most of whose bars it holds, bar for bar; the
+    order is changed only where every staff then holds half its bars with notes or more, and
+    more bars agree than in the key's own order."""
+    n = min(len(kbars), len(rbars))
+    def same(kk, rk):
+        return sum(1 for b in range(n) if rbars[b].get(rk) and kbars[b].get(kk, []) == rbars[b][rk])
+    noted = {rk: sum(1 for b in range(n) if rbars[b].get(rk)) for rk in rs}
+    score = {(kk, rk): same(kk, rk) for kk in ks for rk in rs}
+    left, order = list(ks), []
+    for rk in rs:
+        best = max(left, key=lambda kk: score[(kk, rk)])
+        if 2 * score[(best, rk)] < max(noted[rk], 1):
+            return ks
+        order.append(best)
+        left.remove(best)
+    was = sum(score[(kk, rk)] for kk, rk in zip(ks, rs))
+    now = sum(score[(kk, rk)] for kk, rk in zip(order, rs))
+    return order if now > was else ks
+
+
 def barred_otherwise(kbars, rbars, ks, rs):
     """Whether a key holds the page's notes under other barlines than the page's: an edition
     barred by its phrases (a bar of six quarters under a C) whose key was written out in bars of
@@ -431,6 +454,10 @@ def score(style, notes=True):
                 status = f"misaligned: {len(rs)} staves, key {len(ks)} staves"
                 tally.lost(i, kmarks, ks)
             else:
+                order = staves_as_printed(kbars, rbars, ks, rs)
+                if order != ks:
+                    moves.append(f"{i} key's staves compared in the page's order")
+                    ks = order
                 kbars, key_moved = key_as_printed(kroot, rroot, ks, kbars, rs, rbars)
                 for m in key_moved:
                     moves.append(f"{i} {m}")
