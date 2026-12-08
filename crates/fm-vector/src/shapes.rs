@@ -264,6 +264,8 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0xABAFD7B7CA8C8FE1, S, 0x7B),
     (0xABCF9C7893522822, M, 0xE4),
     (0xABF2FF462753FDB3, S, 0x65),
+    // the 8 by a clef an octave off (Sibelius 7, its font's name and codes gone)
+    (0xAD06F605007FD055, S, 0xDC),
     (0xAD3CE205AC967747, O, 0x34),
     (0xAE44082F6226B11D, M, 0x3C),
     (0xAE5727854BB5FF68, M, 0x62),

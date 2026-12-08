@@ -534,6 +534,8 @@ struct Collect {
     named: Rc<HashMap<u128, Option<legacy::Sym>>>,
     drawn: Vec<Drawn>,
     font_names: HashMap<u128, String>,
+    /// The 8s Sibelius sets by a clef an octave off, in its Opus Special font (`clefs_with_8`).
+    eights: Vec<Letter>,
     glyphs: Vec<Glyph>,
     letters: Vec<Letter>,
     hlines: Vec<HLine>,
@@ -830,7 +832,19 @@ impl Collect {
                 Role::Companion => legacy::companion_glyph(byte, g.high),
                 Role::Unread => None,
             };
-            let Some(sym) = sym else { continue };
+            let Some(sym) = sym else {
+                if let (Role::Special, legacy::SPECIAL_CLEF_8) = (role, byte) {
+                    self.eights.push(Letter {
+                        ch: '8',
+                        x0: g.x0,
+                        x1: g.x1_ink,
+                        base: g.y,
+                        size: g.size,
+                        run: g.run,
+                    });
+                }
+                continue;
+            };
             let em = match role {
                 Role::MScore(_, em) => em * g.size,
                 _ => g.size,
@@ -885,8 +899,11 @@ impl Collect {
             });
         }
         if lily {
-            self.clefs_with_8();
+            self.clefs_with_8(false);
             self.metronome_notes();
+        }
+        if !self.eights.is_empty() {
+            self.clefs_with_8(true);
         }
     }
 
@@ -944,22 +961,28 @@ impl Collect {
 
     /// LilyPond sets the 8 of a clef an octave off (a tenor's treble clef) as a letter of the
     /// text font, centred under or over the clef: the clef is made the one SMuFL has for it and
-    /// the letter taken away.
-    fn clefs_with_8(&mut self) {
+    /// the letter taken away. Sibelius sets it in its Opus Special font, at the clef's size
+    /// (`sibelius`: those 8s, `eights`).
+    fn clefs_with_8(&mut self, sibelius: bool) {
+        let letters = if sibelius {
+            &mut self.eights
+        } else {
+            &mut self.letters
+        };
         for g in self.glyphs.iter_mut() {
             if smufl::clef(g.code).is_none() {
                 continue;
             }
             let sp = g.size / 4.0;
             let mid = (g.x0 + g.x1) / 2.0;
-            let found = self.letters.iter().position(|l| {
+            let found = letters.iter().position(|l| {
                 l.ch == '8'
-                    && l.size < g.size
+                    && (sibelius || l.size < g.size)
                     && ((l.x0 + l.x1) / 2.0 - mid).abs() < 0.8 * sp
                     && lilypond::clef_with_8(g.code, (l.base - g.y) / sp).is_some()
             });
             if let Some(k) = found {
-                let l = self.letters.remove(k);
+                let l = letters.remove(k);
                 g.code = lilypond::clef_with_8(g.code, (l.base - g.y) / sp).unwrap_or(g.code);
             }
         }
@@ -1892,6 +1915,33 @@ mod tests {
         let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
         assert_eq!(codes, vec![0xE052, 0xE050]);
         assert_eq!(dev.letters.len(), 1);
+    }
+
+    #[test]
+    fn sibelius_s_8_under_a_clef_is_the_clef_s() {
+        // a treble clef on the line at 131.7 (a space is 3.6), Opus Special's 8 under it at the
+        // clef's own size; and another clef with none
+        let mut dev = Collect::default();
+        let clef = |y: f64| Glyph {
+            code: 0xE050,
+            x0: 66.0,
+            x1: 78.0,
+            y,
+            size: 14.5,
+        };
+        dev.glyphs.extend([clef(131.7), clef(331.7)]);
+        dev.eights.push(Letter {
+            ch: '8',
+            x0: 70.0,
+            x1: 74.0,
+            base: 147.0,
+            size: 14.5,
+            run: 0,
+        });
+        dev.clefs_with_8(true);
+        let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE052, 0xE050]);
+        assert!(dev.eights.is_empty());
     }
 
     #[test]

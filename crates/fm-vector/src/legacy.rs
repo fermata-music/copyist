@@ -415,6 +415,10 @@ pub fn special_glyph(byte: u8, tall: bool) -> Option<Sym> {
     }
 }
 
+/// The 8 Sibelius sets under (or over) a clef an octave off, in Opus Special: not a glyph of
+/// its own, but the clef's (`Collect::clefs_with_8`).
+pub const SPECIAL_CLEF_8: u8 = 0xDC;
+
 /// The SMuFL glyph of a byte of a companion with no name, `high` ems high: Opus Text's, or a dot
 /// (a tenth of an em high) or small notehead of Opus Special.
 pub fn companion_glyph(byte: u8, high: f64) -> Option<Sym> {
