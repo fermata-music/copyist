@@ -661,6 +661,57 @@ fn level_fill(pts: &[(f64, f64)]) -> Option<HLine> {
     })
 }
 
+/// A line drawn as a bundle of hairlines, each beside the last: a printer driver that knows no
+/// line widths (Windows' PostScript drivers, as Finale and NoteWorthy print through them) draws a
+/// staff's line as eight strokes 0.06 wide, 0.06 apart. Lines of one length at one place that
+/// touch, or all but, are one line as wide as the bundle. `(from, to, at, width)` each.
+fn bundles(lines: Vec<(f64, f64, f64, f64)>) -> Vec<(f64, f64, f64, f64)> {
+    let q = |v: f64| (v * 20.0).round() as i64;
+    // (each with its place in the order drawn: a bundle stands where its first stroke did, and
+    // every other line where it was)
+    let mut by_place: Vec<(usize, (f64, f64, f64, f64))> = lines.into_iter().enumerate().collect();
+    by_place.sort_by(|(_, a), (_, b)| {
+        (q(a.0), q(a.1))
+            .cmp(&(q(b.0), q(b.1)))
+            .then(a.2.total_cmp(&b.2))
+    });
+    // (a bundle so far: where it was drawn, its ends, its first and last strokes' places, a
+    // stroke's width)
+    let mut out: Vec<(usize, f64, f64, f64, f64, f64)> = Vec::new();
+    for (k, (from, to, at, w)) in by_place {
+        match out.last_mut() {
+            Some(b)
+                if (b.1 - from).abs() < 0.05
+                    && (b.2 - to).abs() < 0.05
+                    && (at - b.4).abs() <= b.5.max(w) + 0.02 =>
+            {
+                b.0 = b.0.min(k);
+                b.4 = at;
+                b.5 = b.5.max(w);
+            }
+            _ => out.push((k, from, to, at, at, w)),
+        }
+    }
+    out.sort_by_key(|b| b.0);
+    out.into_iter()
+        .map(|(_, from, to, first, last, w)| (from, to, (first + last) / 2.0, last - first + w))
+        .collect()
+}
+
+fn bundled_h(lines: Vec<HLine>) -> Vec<HLine> {
+    bundles(lines.iter().map(|l| (l.x0, l.x1, l.y, l.w)).collect())
+        .into_iter()
+        .map(|(x0, x1, y, w)| HLine { x0, x1, y, w })
+        .collect()
+}
+
+fn bundled_v(lines: Vec<VLine>) -> Vec<VLine> {
+    bundles(lines.iter().map(|l| (l.y0, l.y1, l.x, l.w)).collect())
+        .into_iter()
+        .map(|(y0, y1, x, w)| VLine { x, y0, y1, w })
+        .collect()
+}
+
 /// The stroked lines without those that only outline a filled upright line (a stem filled and
 /// then stroked with a hairline is one stem, as wide as its fill), and the filled ones.
 fn with_upright_fills(stroked: Vec<VLine>, fills: Vec<VLine>) -> Vec<VLine> {
@@ -1052,7 +1103,7 @@ impl Collect {
             .unwrap_or(0.0);
         // some programs draw a line twice (stroke and outline): once is enough
         let r = |v: f64| (v * 10.0).round() as i64;
-        let all_vlines = with_upright_fills(self.vlines, self.vfills);
+        let all_vlines = bundled_v(with_upright_fills(self.vlines, self.vfills));
         let vset: BTreeSet<(i64, i64, i64, i64)> = all_vlines
             .iter()
             .map(|v| (r(v.x), r(v.y0), r(v.y1), r(v.w)))
@@ -1085,7 +1136,7 @@ impl Collect {
             width,
             glyphs: self.glyphs,
             letters: self.letters,
-            hlines: self.hlines,
+            hlines: bundled_h(self.hlines),
             vlines,
             polys: self.polys,
             curves: self.curves,
@@ -1796,6 +1847,35 @@ mod tests {
         dev.filled(corners(beam), beam, round);
         assert_eq!(dev.hlines.len(), 3);
         assert_eq!(dev.polys[2], corners(beam));
+    }
+
+    #[test]
+    fn a_line_drawn_as_a_bundle_of_hairlines_is_one_line() {
+        // a staff's line as a PostScript driver prints it: eight strokes 0.06 wide, 0.06 apart;
+        // the staff's next line 4.7 under it is another; a short line at the same height is not
+        // of the bundle
+        let h = |x0: f64, x1: f64, y: f64| HLine { x0, x1, y, w: 0.06 };
+        let mut lines: Vec<HLine> = (0..8)
+            .map(|k| h(45.1, 546.8, 456.0 + 0.06 * k as f64))
+            .collect();
+        lines.extend((0..8).map(|k| h(45.1, 546.8, 461.1 + 0.06 * k as f64)));
+        lines.push(h(100.0, 110.0, 456.2));
+        let got = bundled_h(lines);
+        assert_eq!(got.len(), 3);
+        let top = got.iter().find(|l| l.x1 > 500.0 && l.y < 458.0).unwrap();
+        assert!((top.y - 456.21).abs() < 1e-9 && (top.w - 0.48).abs() < 1e-9);
+        // two lines of all but one length, far apart, are two (stems of two chords alike)
+        let v = |x: f64, y0: f64| VLine {
+            x,
+            y0,
+            y1: 40.0,
+            w: 0.5,
+        };
+        assert_eq!(bundled_v(vec![v(300.0, 10.02), v(100.0, 10.03)]).len(), 2);
+        // lines apart stay apart, and a line alone is as it was
+        let apart = vec![h(0.0, 100.0, 10.0), h(0.0, 100.0, 14.0)];
+        assert_eq!(bundled_h(apart.clone()).len(), 2);
+        assert_eq!(bundled_h(vec![apart[0]]), vec![apart[0]]);
     }
 
     #[test]
