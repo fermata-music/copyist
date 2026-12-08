@@ -1528,6 +1528,9 @@ fn bars_drawn_wide(xs: &[f64], left: f64, right: f64, first_event: f64, sp: f64)
         .any(|&x| x - left > 3.0 * sp && x >= first_event && x < right - 2.5 * sp)
 }
 
+/// Why a staff's bar is not read beside a barline it alone has not.
+const LONE_UNBARRED: &str = "its staff alone has no barline where the system's other staves have one (a voice barred by itself)";
+
 /// Barlines drawn as thin as the stems: at one place across the system, lines that each run from
 /// a staff's top line to a staff's bottom line, end to end, and between them cross every staff
 /// (one line through the system, or one for the voice's staff and one for the piano's two). A
@@ -1558,14 +1561,20 @@ fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64
                 && g.y <= v.y1 + sp
         })
     };
+    // (in a system of four staves or more one may go without: a voice in long notes, a cantus
+    // firmus, whose staff an edition leaves unbarred where a note is held through)
+    let spared = usize::from(staves.len() >= 4);
     let xs: Vec<f64> = by_x
         .into_iter()
         .filter(|(_, vs)| {
-            !vs.iter().any(|v| stem(v))
-                && staves.iter().all(|s| {
+            let crossed = staves
+                .iter()
+                .filter(|s| {
                     vs.iter()
                         .any(|v| v.y0 <= s.top() + near && s.bottom() - near <= v.y1)
                 })
+                .count();
+            !vs.iter().any(|v| stem(v)) && crossed + spared >= staves.len()
         })
         .map(|(x, _)| x as f64 / 10.0)
         .collect();
@@ -3599,6 +3608,30 @@ fn read_system(
         let (read, evs) = (&mut all_voices[b], &per_bar[b]);
         crate::longbars::as_its_staves_agree(read, evs, sp, &lens, edges[b + 1]);
         short_bars.insert(b);
+    }
+    // a staff that alone goes without a barline the system's other staves have (four staves or
+    // more: `full_height_lines`) is barred by itself, a voice in long notes set to another
+    // measure: the bars on either side of that barline are not its bars, and are left unread
+    if mine.len() >= 4 {
+        let through = |i: usize, x: f64| {
+            pg.vlines.iter().any(|v| {
+                (v.x - x).abs() < 0.15 * sp
+                    && v.y0 <= mine[i].top() + 0.3 * sp
+                    && v.y1 >= mine[i].bottom() - 0.3 * sp
+            })
+        };
+        for k in 1..edges.len() {
+            let with: Vec<usize> = (0..mine.len()).filter(|&i| through(i, edges[k])).collect();
+            if with.len() + 1 != mine.len() {
+                continue;
+            }
+            let lone = (0..mine.len()).find(|i| !with.contains(i)).unwrap();
+            for b in [k - 1, k] {
+                if let Some(bar) = all_voices.get_mut(b) {
+                    bar[lone] = Err(LONE_UNBARRED.to_string());
+                }
+            }
+        }
     }
     // a whole bar that holds what its staves agree it holds, not what its time says
     let mut free_bars: BTreeSet<usize> = BTreeSet::new();

@@ -1364,6 +1364,12 @@ impl Collect {
         let frames = frames_of(&vlines, if size > 0.0 { size / 20.0 } else { 1.0 });
         let (hlines, diagonals, beams) = bundled_beams(self.hlines, self.diagonals);
         self.polys.extend(beams);
+        // a filled shape as thin as a stem and as tall is a stem drawn as an outline (it is among
+        // the upright lines too), and no beam on the stem it is
+        if size > 0.0 {
+            let sp = size / 4.0;
+            self.polys.retain(|p| !upright_sliver(p, sp));
+        }
         Page {
             frames,
             width,
@@ -1409,6 +1415,16 @@ fn shape_heads_as_plain(glyphs: &mut [Glyph], stems: &[VLine]) -> bool {
         };
     }
     any
+}
+
+/// Whether a filled shape is an upright sliver: at most 0.15 of a space wide and two spaces tall
+/// or more.
+fn upright_sliver(p: &[(f64, f64)], sp: f64) -> bool {
+    let span = |k: usize| {
+        let v = p.iter().map(|q| if k == 0 { q.0 } else { q.1 });
+        v.clone().fold(f64::MIN, f64::max) - v.fold(f64::MAX, f64::min)
+    };
+    !p.is_empty() && span(0) <= 0.15 * sp && span(1) >= 2.0 * sp
 }
 
 /// Guitar chord frames: four or more thin upright lines of one length, side by side at an even
@@ -1745,6 +1761,13 @@ impl<'a> Device<'a> for Collect {
     fn pop_transparency_group(&mut self) {}
 }
 
+/// How far a staff's gaps may differ and its lines still be evenly set: a tenth of a gap, and
+/// 0.35 for a small staff's (a rehearsal piano's under a choir, its lines three apart), whose
+/// heights are known to a tenth each.
+fn even(gap: f64) -> f64 {
+    (0.1 * gap).max(0.35)
+}
+
 /// Whether five rows of long lines start and end together, as a staff's lines do: the lines
 /// drawn after held syllables under a voice's staff, one a verse and evenly set, are long too,
 /// but each ends where its syllable does (and with the staff's top line under them made five).
@@ -1904,7 +1927,7 @@ impl Page {
                 let gaps: Vec<f64> = (0..5).map(|j| six[j + 1].0 - six[j].0).collect();
                 let lo = gaps.iter().cloned().fold(f64::MAX, f64::min);
                 let hi = gaps.iter().cloned().fold(f64::MIN, f64::max);
-                if lo > 0.0 && lo < 0.03 * self.width && hi - lo < 0.1 * lo && same_ends(six, lo) {
+                if lo > 0.0 && lo < 0.03 * self.width && hi - lo < even(lo) && same_ends(six, lo) {
                     tabs.push((six[0].0, six[5].0));
                     i += 6;
                     continue;
@@ -1913,7 +1936,7 @@ impl Page {
             let gaps: Vec<f64> = (0..4).map(|j| run[j + 1].0 - run[j].0).collect();
             let lo = gaps.iter().cloned().fold(f64::MAX, f64::min);
             let hi = gaps.iter().cloned().fold(f64::MIN, f64::max);
-            if lo > 0.0 && lo < 0.03 * self.width && hi - lo < 0.1 * lo && same_ends(run, lo) {
+            if lo > 0.0 && lo < 0.03 * self.width && hi - lo < even(lo) && same_ends(run, lo) {
                 let xs = run.iter().flat_map(|(_, xs)| xs.iter());
                 let left = xs.clone().map(|x| x.0).fold(f64::MAX, f64::min);
                 let right = xs.map(|x| x.1).fold(f64::MIN, f64::max);
@@ -1977,6 +2000,26 @@ mod tests {
         assert_eq!((c.ya, c.yb), (20.0, 20.0));
         assert!(!c.over());
         assert!(c.level(1.0));
+    }
+
+    #[test]
+    fn a_small_staff_s_lines_known_to_a_tenth_are_a_staff() {
+        // a rehearsal piano's staff: its lines 3.12, 3.24, 3.0 and 3.24 apart as drawn
+        let ys = [330.96, 334.08, 337.32, 340.32, 343.56];
+        let pg = Page {
+            width: 595.0,
+            hlines: ys
+                .iter()
+                .map(|&y| HLine {
+                    x0: 88.6,
+                    x1: 552.6,
+                    y,
+                    w: 0.24,
+                })
+                .collect(),
+            ..Page::default()
+        };
+        assert_eq!(pg.staves().len(), 1);
     }
 
     #[test]
@@ -2240,6 +2283,26 @@ mod tests {
         assert_eq!(slanted, vec![(400.0, 90.0, 430.0, 80.0, 0.5)]);
         assert_eq!(beams.len(), 2);
         assert!(beams.iter().all(|b| b.len() == 4));
+    }
+
+    #[test]
+    fn a_stem_drawn_as_an_outline_is_no_beam() {
+        // a stem 0.5 wide and 14.4 tall where a space is 4.3; a beam's end is wider than tall
+        let stem = [
+            (313.2, 120.6),
+            (313.7, 120.6),
+            (313.7, 135.0),
+            (313.2, 135.0),
+        ];
+        let beam = [
+            (300.0, 120.0),
+            (320.0, 118.0),
+            (320.0, 120.2),
+            (300.0, 122.2),
+        ];
+        assert!(upright_sliver(&stem, 4.3));
+        assert!(!upright_sliver(&beam, 4.3));
+        assert!(!upright_sliver(&[], 4.3));
     }
 
     #[test]
