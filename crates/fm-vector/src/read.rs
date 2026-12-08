@@ -199,6 +199,100 @@ fn clef_of(g: &Glyph, st: &Staff) -> Option<&'static str> {
     smufl::clef_on(g.code, (st.bottom() - g.y) / st.sp() + 1.0)
 }
 
+/// Where the music of a piece's first system starts, when something is set before it: an edition
+/// of old music prints each voice's first notes in the source's own clef on a short staff before
+/// the system (an incipit), or the voice's range as two noteheads before the clef. The system's
+/// own clefs stand in a column, one on every staff; where a notehead or a rest stands before the
+/// rightmost such column in the system's first third, what is before the column is not the
+/// piece's music. An incipit's staves end before the system's begin and stand each alone: where
+/// a line joins the system's staves before those notes, they are a first bar set apart, and
+/// music. A range's notes stand before their staff's first clef with no barline after them (a
+/// line at a notehead is a stem, or the line joining the range's two notes): after a clef, or
+/// with a barline, they are a first bar, and the clefs are said again after it. None where
+/// nothing is before the clefs.
+fn prefatory_end(
+    pg: &Page,
+    staff_glyphs: &[Vec<Glyph>],
+    staves: &[Staff],
+    left: f64,
+    right: f64,
+) -> Option<f64> {
+    let sp = staves[0].sp();
+    let clefs: Vec<Vec<f64>> = staff_glyphs
+        .iter()
+        .zip(staves)
+        .map(|(gs, st)| {
+            gs.iter()
+                .filter(|g| clef_of(g, st).is_some() && g.x0 < left + (right - left) / 3.0)
+                .map(|g| g.x0)
+                .collect()
+        })
+        .collect();
+    let column = clefs[0]
+        .iter()
+        .filter(|&&x| {
+            clefs
+                .iter()
+                .all(|xs| xs.iter().any(|&o| (o - x).abs() < 1.0 * sp))
+        })
+        .cloned()
+        .fold(f64::MIN, f64::max);
+    if column == f64::MIN {
+        return None;
+    }
+    let cut = column - 0.5 * sp;
+    let mid = |g: &Glyph| (g.x0 + g.x1) / 2.0;
+    let heads: Vec<&Glyph> = staff_glyphs
+        .iter()
+        .flatten()
+        .filter(|g| smufl::head(g.code).is_some())
+        .collect();
+    let first = staff_glyphs
+        .iter()
+        .flatten()
+        .filter(|g| smufl::head(g.code).is_some() || smufl::rest(g.code).is_some())
+        .map(mid)
+        .filter(|&x| x < cut)
+        .fold(f64::MAX, f64::min);
+    if first == f64::MAX {
+        return None;
+    }
+    let (top, bottom) = (staves[0].top(), staves[0].bottom());
+    let broken = staves[0].breaks.iter().any(|&(a, b)| first < b && a < cut);
+    if broken {
+        // an incipit: staves of their own, each alone. A line that joins the system's staves
+        // before those notes makes them the system's (a first bar set apart from the rest)
+        let foot = staves[staves.len() - 1].bottom();
+        let joined = pg.vlines.iter().any(|v| {
+            left - 0.5 * sp <= v.x
+                && v.x < first
+                && v.y0 <= top + 0.4 * sp
+                && v.y1 >= foot - 0.4 * sp
+        });
+        return (staves.len() > 1 && !joined).then_some(cut);
+    }
+    // a voice's range: its notes stand before the staff's first clef, with no barline after them
+    let from = staves[0]
+        .breaks
+        .iter()
+        .map(|b| b.1)
+        .filter(|&b| b <= first)
+        .fold(left - 2.0 * sp, f64::max);
+    let clef_before = clefs
+        .iter()
+        .any(|xs| xs.iter().any(|&x| from - 0.5 * sp <= x && x < first));
+    let barred = pg.vlines.iter().any(|v| {
+        first < v.x
+            && v.x < cut
+            && v.y0 <= top + 0.4 * sp
+            && v.y1 >= bottom - 0.4 * sp
+            && !heads
+                .iter()
+                .any(|h| h.x0 - 0.3 * sp <= v.x && v.x <= h.x1 + 0.3 * sp)
+    });
+    (!barred && !clef_before).then_some(cut)
+}
+
 /// The clef a staff's first note is read in: the last clef before the system's first note or
 /// rest (a clef changed at once is set after the staff's opening clef, before the first note).
 fn opening_clef(gs: &[Glyph], st: &Staff, first_event: f64) -> Option<&'static str> {
@@ -1886,7 +1980,7 @@ fn read_system(
 ) -> Res<SystemRead> {
     let mine = &sys.staves;
     let sp = mine[0].sp();
-    let left = mine.iter().map(|s| s.left).fold(f64::MAX, f64::min);
+    let mut left = mine.iter().map(|s| s.left).fold(f64::MAX, f64::min);
     let right = mine.iter().map(|s| s.right).fold(f64::MIN, f64::max);
     let top0 = mine[0].top();
     let bot0 = mine[0].bottom();
@@ -1910,9 +2004,19 @@ fn read_system(
                 .collect()
         })
         .collect();
+    let mut staff_glyphs = staff_glyphs;
+    // what an edition of old music sets before the piece's first clefs is not its music
+    let prefatory = first_piece
+        .then(|| prefatory_end(pg, &staff_glyphs, mine, left, right))
+        .flatten();
+    if let Some(cut) = prefatory {
+        for gs in staff_glyphs.iter_mut() {
+            gs.retain(|g| (g.x0 + g.x1) / 2.0 >= cut);
+        }
+        left = cut;
+    }
     // a note between two staves is the staff's whose ledger lines reach it (halfway is only a
     // guess): it goes there with its accidentals and dots
-    let mut staff_glyphs = staff_glyphs;
     // a head out past the system's outer staves that no ledger line of theirs reaches, toward
     // the system beside on the page, is that system's
     let last = mine.len() - 1;
@@ -5827,6 +5931,75 @@ mod tests {
         assert!(!bars_drawn_wide(&[99.5], 0.0, 100.0, 10.0, 1.0));
         // an opening repeat sign, before the first note: the same
         assert!(!bars_drawn_wide(&[8.0, 99.5], 0.0, 100.0, 10.0, 1.0));
+    }
+
+    #[test]
+    fn what_stands_before_the_first_clefs_is_an_incipit_or_a_range_not_the_music() {
+        // two staves at 10 and 20 (a space is 1), from 0 to 100; a treble clef on each at 30
+        let g = |code: u32, x: f64, y: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 1.2,
+            y,
+            size: 4.0,
+        };
+        let v = |x: f64, y0: f64, y1: f64| crate::page::VLine { x, y0, y1, w: 0.1 };
+        let clef = |x: f64, top: f64| g(0xE050, x, top + 3.0);
+        let head = |x: f64, top: f64| g(0xE0A4, x, top + 2.0);
+        let staves = [staff(10.0), staff(20.0)];
+        let end =
+            |pg: &Page, gs: &[Vec<Glyph>], st: &[Staff]| prefatory_end(pg, gs, st, 0.0, 100.0);
+        // each voice's range, two noteheads before its clef: the music starts at the clefs
+        let range = vec![
+            vec![head(26.0, 10.0), clef(30.0, 10.0), head(40.0, 10.0)],
+            vec![head(26.0, 20.0), clef(30.0, 20.0), head(40.0, 20.0)],
+        ];
+        assert_eq!(end(&Page::default(), &range, &staves), Some(29.5));
+        // nothing before the clefs: nothing to leave out
+        let plain = vec![
+            vec![clef(30.0, 10.0), head(40.0, 10.0)],
+            vec![clef(30.0, 20.0), head(40.0, 20.0)],
+        ];
+        assert_eq!(end(&Page::default(), &plain, &staves), None);
+        // a first bar, its own clefs before it and a barline after, then the clefs said again
+        let bar = vec![
+            vec![
+                clef(2.0, 10.0),
+                head(15.0, 10.0),
+                clef(30.0, 10.0),
+                head(40.0, 10.0),
+            ],
+            vec![
+                clef(2.0, 20.0),
+                head(15.0, 20.0),
+                clef(30.0, 20.0),
+                head(40.0, 20.0),
+            ],
+        ];
+        let barred = Page {
+            vlines: vec![v(25.0, 10.0, 24.0)],
+            ..Page::default()
+        };
+        assert_eq!(end(&barred, &bar, &staves), None);
+        // an incipit: the staves' lines stop at 20 and start again at 27, each staff alone
+        let mut broken = [staff(10.0), staff(20.0)];
+        broken[0].breaks = vec![(20.0, 27.0)];
+        broken[1].breaks = vec![(20.0, 27.0)];
+        let incipit = vec![
+            vec![head(12.0, 10.0), clef(30.0, 10.0), head(40.0, 10.0)],
+            vec![head(12.0, 20.0), clef(30.0, 20.0), head(40.0, 20.0)],
+        ];
+        let lines = Page {
+            vlines: vec![v(20.0, 10.0, 14.0), v(20.0, 20.0, 24.0)],
+            ..Page::default()
+        };
+        assert_eq!(end(&lines, &incipit, &broken), Some(29.5));
+        // a line joining the staves before those notes: a first bar set apart, and music
+        let joined = Page {
+            vlines: vec![v(0.0, 10.0, 24.0), v(20.0, 10.0, 24.0)],
+            ..Page::default()
+        };
+        assert_eq!(end(&joined, &incipit, &broken), None);
     }
 
     #[test]
