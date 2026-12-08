@@ -288,6 +288,67 @@ opened), most first:
 Several of the refused Sibelius scores carry one version of Sibelius and may be one editor's:
 the draw is by edition, and editions cluster by editor.
 
+### 8 Dec: the open CPDL set worked through; refusals from 20 to 2; golden frozen again
+
+The open set `cpdl` was studied score by score and the reader mended on it (`fix/no-clef`).
+Against main's reader, with the same scorer:
+
+| open set `cpdl` | before | after |
+| --- | --- | --- |
+| staves' bars right | 7,782 | 12,177 |
+| wrong | 453 | 255 |
+| unread | 2,465 | 1,583 |
+| in scores refused | 3,697 | 332 |
+| of the bars given as read, right | 94.5% | 97.95% |
+
+The working set (894 files of readings) and `realopen` (15) read as before, to the byte. The
+working set stays at 99.80% right, 103 wrong of 50,673. This is a figure on scores that were
+looked at and tuned on: it says the work was done. What it holds to elsewhere is `cpdlheld`'s
+figure, below.
+
+- **What editions of old music print, now read**: an incipit or a voice's range before the
+  clefs; a C or cut C over bars of two wholes (4/2); breves; an accidental over its note; barlines
+  set between the staves or as ticks over them; a score bound with its parts (the parts left
+  out, with a notice); a bar that holds more or less than its time, where three staves or more
+  agree what it holds and it is short of twice the time.
+- **What printer drivers and other programs draw, now read**: a line or a beam drawn as a bundle
+  of hairlines (Windows' PostScript drivers); barlines as thin as the stems, staff by staff,
+  beside wide ones; a stem drawn as a filled outline (capella: every stemmed black note was a
+  sixteenth); a small staff under a choir (a rehearsal piano's); a sign set twice at one place.
+- **Fonts**: NoteWorthy Composer's two, Encore's Anastasia (its staves, barlines and stems are
+  glyphs, made lines again) and capella's as a printer driver embeds it (known by its outlines).
+  Shape-note heads are given as the usual heads. A staff of six lines is tablature: left out,
+  with a notice.
+- **Refused still, and rightly**: `c26` is a picture; `c44`'s music font is embedded as bitmaps.
+- **Right before and wrong now: four bars**, all an accidental printed small over a note, which
+  the reading now applies and these two keys do not (`c52` bar 13; `c54` bars 3, 6 and 7). Most
+  keys of the set apply them, and the same rule made many more bars right; the page does not
+  say which an editor means. Right before and unread now: five bars (`c28` two, `c29` one, `c30`
+  two).
+- **Known and not mended**: `c14` is chant in stemless notes with no time, and is not read (and
+  takes 40 seconds not to be). `c34`'s sixth staff, a voice in long notes, differs from its key
+  from bar 7 on (44 of its 74 wrong bars); whether the page or the key is other is not settled.
+  Free bars of twice their time or more are left unread, which loses true ones. The most unread
+  bars are in `c30` (578), `c51` (268), `c28` (206) and `c29` (182), not yet looked at.
+- **The scorer changed, so figures before today are not these**: a key's tablature part is not
+  compared where the reader says it left the tablature out; a key's staves are compared in the
+  page's order, and with the page's staves where the key has more (a part with no notes, an
+  instrument a choir's copy leaves out: a key's staff with notes and no staff read for it is
+  still counted against the reader); a score whose key is barred otherwise than the page is set
+  aside (`c48`). Main's own row above moved from 7,049 right to 7,782 by these alone.
+- **Kept-back sets are scored by `held.py` alone, at a body of work's end**, no longer compared
+  reading by reading before every merge: that told which kept-back scores a change moved, every
+  time, with no line in the ledger. The kept-back corpus's frozen readings are no longer kept
+  up. `held.py` now keeps each score's counts and sets them beside the scoring before.
+- **The CPDL draw is in the repository** (`tools/corpus/draw_cpdl.js`, `build_cpdl.py`), for
+  the next kept-back set.
+- **A PDF read twice was not always read the same**: the freeze showed it (`c11`, `c17`). The
+  fonts were gone through in a hash map's order; they are gone through in their keys' order now,
+  and the open set read twice gives the same files.
+- Golden (the sets worked on) was frozen again at the merge: the working set's and `realopen`'s
+  readings are the same files, `cpdl`'s are new. The golden before is kept beside it as
+  `before-noclef-2026-12-08`.
+
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
