@@ -1313,11 +1313,6 @@ fn without_duplets(evs: &[Ev]) -> Option<Vec<Ev>> {
     )
 }
 
-/// Barlines drawn as thin as the stems: at one place across the system, lines that each run from
-/// a staff's top line to a staff's bottom line, end to end, and between them cross every staff
-/// (one line through the system, or one for the voice's staff and one for the piano's two). A
-/// stem ends where its notes are. The system's last barline, at its staves' right end, must be
-/// among them: where it is not, these are not its barlines.
 /// Whether the wide lines through a system's top staff (at `xs`) are its barlines: one stands
 /// past its first note and before its end. Not where the only one past the first note is the
 /// system's opening repeat sign, nor its closing double or final barline (where the bars are
@@ -1328,6 +1323,11 @@ fn bars_drawn_wide(xs: &[f64], left: f64, right: f64, first_event: f64, sp: f64)
         .any(|&x| x - left > 3.0 * sp && x >= first_event && x < right - 2.5 * sp)
 }
 
+/// Barlines drawn as thin as the stems: at one place across the system, lines that each run from
+/// a staff's top line to a staff's bottom line, end to end, and between them cross every staff
+/// (one line through the system, or one for the voice's staff and one for the piano's two). A
+/// stem ends where its notes are. The system's last barline, at its staves' right end, must be
+/// among them: where it is not, these are not its barlines.
 fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64) -> Vec<f64> {
     let near = 0.15 * sp;
     let at_top = |y: f64| staves.iter().any(|s| (s.top() - y).abs() <= near);
