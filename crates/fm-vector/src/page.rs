@@ -770,6 +770,9 @@ fn bundles(lines: Vec<(f64, f64, f64, f64)>) -> Vec<(f64, f64, f64, f64)> {
 /// A slanted line as stroked: its ends (the left first) and its width.
 type Slant = (f64, f64, f64, f64, f64);
 
+/// A filled shape of straight edges, as its outline's points.
+type Shape = Vec<(f64, f64)>;
+
 /// The level lines with each bundle of hairlines made one line, the slanted lines, and the
 /// beams among them: where a driver draws a line as a bundle of strokes it draws a beam so too,
 /// level or slanted, and a bundle over 1.2 thick is no line but a filled bar (as a level box
@@ -778,7 +781,7 @@ type Slant = (f64, f64, f64, f64, f64);
 fn bundled_beams(
     hlines: Vec<HLine>,
     diagonals: Vec<Slant>,
-) -> (Vec<HLine>, Vec<Slant>, Vec<Vec<(f64, f64)>>) {
+) -> (Vec<HLine>, Vec<Slant>, Vec<Shape>) {
     let mut beams = Vec::new();
     let bundled = bundled_h(hlines.clone());
     let level: Vec<HLine> = bundled
