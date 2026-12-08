@@ -464,7 +464,7 @@ class Tally:
             self.tot[kind].update(n)
             self.per_score.append((i, kind) + tuple(n[x] for x in COLUMNS))
 
-    def write(self, stem):
+    def write(self, stem, wrong=True):
         """STEM.tsv (the table), STEM-scores.tsv (a score's kinds) and STEM-wrong.tsv (each mark
         missing, extra or on the wrong staff: score, bar, staff, kind, what, the mark, and whether
         that staff's bar's notes are right)."""
@@ -478,7 +478,8 @@ class Tally:
             for r in self.per_score:
                 o.write("\t".join(str(x) for x in r) + "\n")
         with open(stem + "-wrong.tsv", "w", encoding="utf-8") as o:
-            for r in self.rows:
+            # (not for a kept-back set: these lines name a bar's marks)
+            for r in self.rows if wrong else []:
                 o.write("\t".join(str(x) for x in r) + "\n")
 
     def print(self):

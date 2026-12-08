@@ -63,6 +63,9 @@ STEPS = "cdefgab"
 # scores go (out, score.tsv, wrong.tsv), so several readers can be measured on one set at once.
 G = os.environ.get("GENDIR", G)
 OUT = os.environ.get("GENOUT", G)
+# A kept-back set (its folder holds a file KEPT, or held.py says so): its counts are written and
+# printed, and no table that names a bar's notes or marks (wrong.tsv, marks-wrong.tsv).
+KEPT = os.path.exists(os.path.join(G, "KEPT")) or bool(os.environ.get("FMV_KEPT"))
 
 
 def sub(name, style):
@@ -341,7 +344,7 @@ def score(style, notes=True):
             tot["scores whole and right"] += 1
         per_kind[kinds[i]].update(c)
         rows.append((i, kinds[i], status, c["right"], c["wrong"], c["unread"], c["refused"] + c["misaligned"] + c["miscounted"]))
-    tally.write(sub("marks", style))
+    tally.write(sub("marks", style), wrong=not KEPT)
     if not notes:
         tally.print()
         return
@@ -349,7 +352,7 @@ def score(style, notes=True):
         for r in rows:
             o.write("\t".join(str(x) for x in r) + "\n")
     with open(sub("wrong", style) + ".tsv", "w", encoding="utf-8") as o:
-        for r in wrong:
+        for r in [] if KEPT else wrong:
             o.write("\t".join(str(x) for x in r) + "\n")
     with open(sub("miscounted", style) + ".tsv", "w", encoding="utf-8") as o:
         for r in miscounted:

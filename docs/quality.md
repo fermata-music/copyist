@@ -236,7 +236,57 @@ How to read these:
   comparing sums of floats for equality, and ran off the start of the reading where a tie did not
   compare equal. Mended; the generated sets score as before.
 
-Golden has both sets (`cpdl` open, `cpdlheld` kept).
+Golden has both sets (`cpdl` open, `cpdlheld` kept); from later the same day, each in its own
+repository (below).
+
+### 8 Dec: the kept-back sets in a repository of their own, scored by `held.py` with a ledger
+
+The sets and golden were one folder on one machine. They are now two private repositories, and
+neither names a folder of the machine it was made on (`golden/sets.tsv` names a set's folder from
+golden; a set's `set.tsv` keeps a source's file name, not its path).
+
+- `copyist-corpus`: the sets worked on (`gen`, `realopen`, `cpdl`) and their golden.
+- `copyist-heldout`: the kept-back sets (`held`, `fresh`, `fresh2`, `realheld`, `cpdlheld`), their
+  keys, their frozen readings with a golden of their own, the whole CPDL draw as downloaded, and
+  the ledger. Work on the reader does not need it checked out.
+
+`same.py` says SAME on each golden at 39a3da4's reader (694 and 1,167 texts compiled; the tests'
+374 records are in both). The laws that read the catalogue run with the first.
+
+A kept-back set is scored by `tools/measure/held.py` alone: on a committed tree, a commit once,
+counts out (the set's, each program's, each score's by name), the readings deleted, a line in
+`ledger.tsv`. The scorer writes no bar's notes for a set whose folder holds `KEPT`. A set scored
+ten times is worn: its replacement is drawn and scored once, and then the worn set is opened and
+moves to the sets worked on, for good. `CONTRIBUTING.md` has the rules and what they do not stop.
+
+**The target, as it will be counted.** For each program, two figures on `cpdlheld` (and on each
+set drawn after it): the scores read of the scores drawn, and of the staves' bars given as read,
+those that are the key's. "99% across the programs" is the second at 99% for every program with
+the first no lower than nine in ten; today they are 29 of 49 and 91.6% (by program above). A
+score whose key counts other staves than the PDF prints is out of the second figure by the
+scorer's own rule.
+
+**Where the open set says the losses are** (53 keyed scores of `cpdl`; nothing of `cpdlheld` was
+opened), most first:
+
+1. *A staff with no clef found at its start*: 12 scores refused, 9 of them Sibelius 20 to 23 on
+   macOS and 3 LilyPond. The one looked at is set in Sibelius's Helsinki and Broadway Copyist
+   fonts and opens with smaller staves, as an incipit does; which of the two it is, is not known.
+2. *No staves drawn as lines*: 7 refused (Encore 3, Finale 2, NoteWorthy 1, MuseScore 1), most
+   printed through a PostScript driver.
+3. *Systems that leave staves out*: four in five of the unread staves' bars, from four scores
+   (three MuseScore PDFs written through iTextSharp, one capella) whose readings have several
+   times their keys' bars: a score followed by its parts, perhaps. Not looked at.
+4. *The keys*: four scores count other staves than their key; one Sibelius score (`c16`) has one
+   pair of staves wrong in every bar, a third of the set's wrong bars, by a clef misread or a key
+   in another pitch.
+5. *capella*: 65.8% of the bars given as read right; rhythm that does not add up and voices that
+   do not fill the bar.
+6. *Music fonts with no table*: NoteWorthy, Encore's, MuseScore 2's.
+7. *An editorial accidental holds to the bar's end* (`c02`'s four wrong bars are all accidentals).
+
+Several of the refused Sibelius scores carry one version of Sibelius and may be one editor's:
+the draw is by edition, and editions cluster by editor.
 
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
