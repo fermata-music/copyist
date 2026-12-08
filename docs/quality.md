@@ -84,7 +84,8 @@ MuseScore 4 at its default settings unless said otherwise.
 | real (all 17, as scored) | 17 | 2,539 | library PDFs with their own MusicXML beside them; scored once; every past figure of "real" is over these 17 |
 | realheld (the real set's kept-back 12, from 2 Dec) | 12 | 1,798 | the remainder after `realopen` left; counts only: compiled and measured, never tuned on |
 | realopen (from 2 Dec; PDFs too from 3 Dec) | 5 | 741 | five of the real set's files, MusicXML and PDF, open for study and tuning (below) |
-| cpdl (from 8 Dec) | 4 | 487 in the 3 with a key | CPDL editions that outside fixes were made for, with the edition's MusicXML as key where it has one: MuseScore 3, Finale 2004, Sibelius 8.5 and 23; open (below) |
+| cpdl (from 8 Dec) | 55 | 18,094 in the 53 with a key | CPDL editions with the edition's own MusicXML as key: four that outside fixes were made for and 51 of a random draw by program (below); open |
+| cpdlheld (from 8 Dec) | 49 | 18,085 | the other half of the same draw; counts only, never tuned on |
 
 Nobody looks into the kept-back, fresh, fresh2 or `realheld` sets' bars: only their counts are read.
 A fault found there is described, not fixed against them. The catalogue has no unused songs left,
@@ -187,6 +188,55 @@ written for this).
   the old sets (`held` 6, `fresh2` 5, `realopen` 3: those above), 12 new for `cpdl`; the texts compiled went from 1,440 to 1,445. The golden
   before is kept beside it as `before-pzfreo-2026-12-08`. The working set stays at 99.80% right,
   103 wrong of 50,673.
+
+### 8 Dec: a hundred CPDL editions, drawn by program as a real library has them
+
+Every keyed set but the 17 of `real` was MuseScore 4's engraving of songs for voice and piano,
+and the library is not that: of its 647 engraved PDFs about 260 are Sibelius's and 102 in SMuFL
+fonts ("The library", below). No Sibelius PDF had a key anywhere. So 100 editions were drawn from
+CPDL, which has some 44,000 pages with a MusicXML file beside the PDF: pages with the edition's
+PDF, its MusicXML and the program's own file on one line, shuffled with a fixed seed, taken in
+order until each program had its share: Sibelius 40, MuseScore 14, Finale 12, capella 10,
+LilyPond 10, Encore 5, NoteWorthy 5, Dorico 4. Sibelius, SMuFL (MuseScore and Dorico), capella
+and Finale stand roughly as in the library; the library's Doremi (64) is not on CPDL, and its
+share went to the programs CPDL has that the library's unnamed rest may hold. Every other edition
+of each program, in the order drawn, went to the open set `cpdl` (51, after its four) and the
+rest to the kept-back `cpdlheld` (49): a split by the draw's order, before any file was opened.
+`sources.tsv` in each set has the CPDL number, page, editor, copyright and what the PDF and the
+MusicXML say wrote them. 25 of the 104 are marked public domain; the rest are their editors'
+(CPDL's licence, the editor's own terms, or CC BY-NC-SA). None is in the repository.
+
+The reader at 39a3da4, staves' bars against the edition's MusicXML:
+
+| | scores | read | refused | right | wrong | unread | of the bars given as read, right |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `cpdl` (open) | 53 with a key | 26 | 23 | 6,821 (37.7%) | 670 | 2,404 | 91.1% |
+| `cpdlheld` (kept back) | 49 | 29 | 20 | 9,131 (50.5%) | 833 | 1,515 | 91.6% |
+
+By program, the two sets together (scores read of scores; of the bars given as read, right):
+Sibelius 22 of 41, 91.8%; MuseScore 8 of 14, 95.1%; Finale 10 of 13, 98.9%; capella 9 of 10,
+65.8%; LilyPond 3 of 10; Dorico 3 of 4, 93.5%; Encore 0 of 5; NoteWorthy 0 of 5. The 43 refusals:
+20 a staff with no clef found at its start, 11 no staves drawn as lines, 10 a music font with no
+table, 1 no barlines, 1 a time signature.
+
+How to read these:
+
+- **The two halves agree** (91.1% and 91.6%; 23 and 20 refused), so the draw is large enough to
+  say where the reader stands on choral PDFs as other programs write them: well under the
+  generated sets' 99.5%, and it refuses two in five.
+- **The key is not the generated sets' key.** There MuseScore wrote the PDF and the key from one
+  score at one moment. Here an editor exported the MusicXML, perhaps from another version of the
+  file, another transposition, or with parts the PDF does not print (four of `cpdl` count another
+  number of staves than their key). Some of "wrong" is the key's. How much is not known until the
+  open set's wrong bars are looked at; none has been.
+- **This is choral music**, most of it early: breves, ficta, octave clefs, four staves with one
+  voice each. It is what CPDL has, and what the people who sent the fixes read; it is not the
+  library's songs with piano.
+- `tools/measure/measure.py` paired the bars of a reading that has more or fewer than its key by
+  comparing sums of floats for equality, and ran off the start of the reading where a tie did not
+  compare equal. Mended; the generated sets score as before.
+
+Golden has both sets (`cpdl` open, `cpdlheld` kept).
 
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
