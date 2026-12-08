@@ -83,7 +83,23 @@ fn printed(s: &Seen, i: usize, lo: f64, hi: f64) -> Option<Res<(Time, Sign)>> {
         .find(|g| g.code == smufl::COMMON)
         .map(|_| "common"))
     .or_else(|| ts.iter().find(|g| g.code == smufl::CUT).map(|_| "cut"));
-    (!ts.is_empty()).then(|| time_of(&ts).map(|t| (t, sign)))
+    (!ts.is_empty()).then(|| {
+        time_of(&ts).map(|t| match sign {
+            // the C and the cut C of old music say the beat, and its editions bar two wholes
+            // under either: no bar of 4/4 or 2/2 holds a breve, so where the system has one (a
+            // note, or a rest) the sign is 4/2, and written so
+            Some(_) if has_breve(s) => ((4, 2), None),
+            _ => (t, sign),
+        })
+    })
+}
+
+/// Whether a system has a breve: a note, or a rest.
+fn has_breve(s: &Seen) -> bool {
+    s.staff_glyphs
+        .iter()
+        .flatten()
+        .any(|g| g.code == 0xE0A0 || g.code == 0xE4E2)
 }
 
 /// Each staff's time through a system. A signature at the system's start stands before its first
@@ -410,6 +426,37 @@ mod tests {
         let (mut score, mut own) = (0, vec![None; 3]);
         let lines = lines_for(&names, &[2, 0, 0], 0, (&mut score, &mut own), &say);
         assert_eq!(lines, vec!["key Cl 2 major"]);
+    }
+
+    #[test]
+    fn a_cut_c_over_a_system_with_a_breve_is_four_two() {
+        // the cut C on one staff; a breve rest in the system: two wholes to the bar, as editions
+        // of old music bar it. With no breve the sign is 2/2 as ever
+        let staves = [staff(0.0)];
+        let names: Vec<String> = ["V"].map(String::from).to_vec();
+        let g = |code: u32, x: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 8.0,
+            y: 20.0,
+            size: 10.0,
+        };
+        let edges = [0.0, 200.0];
+        let none = BTreeMap::new();
+        let was = Before {
+            score: (4, 4),
+            staves: &none,
+            signs: &BTreeMap::new(),
+            every: false,
+            top: "V",
+        };
+        let plain = vec![vec![g(smufl::CUT, 30.0), g(0xE0A2, 80.0)]];
+        let t = read(&seen(&plain, &staves, &names, &edges), &was).unwrap();
+        assert_eq!((t.score[0], t.score_signs[0]), ((2, 2), Some("cut")));
+        let old = vec![vec![g(smufl::CUT, 30.0), g(0xE4E2, 80.0)]];
+        let t = read(&seen(&old, &staves, &names, &edges), &was).unwrap();
+        assert_eq!((t.score[0], t.score_signs[0]), ((4, 2), None));
+        assert_eq!(said(t.score[0], t.score_signs[0]), "4/2");
     }
 
     #[test]

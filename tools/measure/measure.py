@@ -262,6 +262,73 @@ def xml_bars(root, spans=None):
     return staff_keys, out, nums_out
 
 
+SEMIS = [0, 2, 4, 5, 7, 9, 11]
+
+
+def moved(pitch, diatonic, chromatic, octaves):
+    """A pitch (step, alter, octave) moved as MusicXML's <transpose> says: so many steps and so many
+    semitones, and whole octaves besides; spelled by the steps."""
+    step, alter, octave = pitch
+    semis = 12 * octave + SEMIS[step] + alter + chromatic
+    n = octave * 7 + step + diatonic
+    octave2, step2 = divmod(n, 7)
+    return (step2, semis - (12 * octave2 + SEMIS[step2]), octave2 + octaves)
+
+
+def key_as_printed(kroot, rroot, ks, kbars, rs, rbars):
+    """The key's bars with a part's notes moved to the pitch the page prints, where the key itself
+    or the reading's clef says they may be written at another, and what was moved (for the log).
+
+    A key is an editor's export, not the page. Two things are known to differ, and each is tried
+    only on its own evidence: a part the key marks <transpose> is written there as its player reads
+    it, and the PDF may print it at sounding pitch (or the other way about); and under a clef with
+    an 8 an exporter may write the octave twice, so the key's notes stand an octave from the page's.
+    A part is moved only where the reading's clef for its staff has an 8, or the key has
+    <transpose>, and only if, moved, more of its bars are the reading's than unmoved and at least
+    half of those compared: a part the reader has an octave out for a reason of its own stays wrong."""
+    kparts, rparts = kroot.findall("part"), rroot.findall("part")
+    said = []
+    out = [dict(b) for b in kbars]
+    n = min(len(kbars), len(rbars))
+    for kk, rk in zip(ks, rs):
+        steps, octaves = [((0, 0, 0), "")], [(0, "")]
+        tr = kparts[kk[0]].find(".//transpose")
+        if tr is not None:
+            d = int(float(tr.findtext("diatonic") or 0))
+            c = int(float(tr.findtext("chromatic") or 0))
+            o = int(float(tr.findtext("octave-change") or 0))
+            steps += [((d, c, o), "at sounding pitch (the key has <transpose>)"),
+                      ((-d, -c, -o), "at written pitch (the key has <transpose>)")]
+        for clef in rparts[rk[0]].iter("clef"):
+            if int(clef.get("number", "1")) == rk[1]:
+                if int(float(clef.findtext("clef-octave-change") or 0)):
+                    octaves += [(1, "an octave up (the reading's clef has an 8)"),
+                                (-1, "an octave down (the reading's clef has an 8)")]
+                break
+        tries = [(" and ".join(w for w in (ws, wo) if w), (st[0], st[1], st[2] + o))
+                 for st, ws in steps for o, wo in octaves if ws or wo]
+        if not tries:
+            continue
+        bars = [i for i in range(n) if kbars[i].get(kk)]
+
+        def same(how):
+            # (the reading may count a bar more or fewer: the bars are tried a few apart too)
+            return max(sum(1 for i in bars if 0 <= i + off < len(rbars)
+                           and [(t, moved(p, *how) if how else p, d) for t, p, d in kbars[i][kk]]
+                           == rbars[i + off].get(rk, []))
+                       for off in (0, -1, 1, -2, 2))
+
+        plain = same(None)
+        best = max(tries, key=lambda t: same(t[1]))
+        got = same(best[1])
+        if got > plain and 2 * got >= len(bars):
+            for i in range(len(out)):
+                if kk in out[i]:
+                    out[i][kk] = [(t, moved(p, *best[1]), d) for t, p, d in out[i][kk]]
+            said.append(f"staff {ks.index(kk) + 1} {best[0]}: {got} of {len(bars)} bars the reading's, {plain} unmoved")
+    return out, said
+
+
 def score(style, notes=True):
     out, back = sub("out", style), sub("back", style)
     tally = marks_py.Tally()
@@ -269,6 +336,7 @@ def score(style, notes=True):
     tot = collections.Counter()
     per_kind = collections.defaultdict(collections.Counter)
     rows, wrong, why, miscounted = [], [], collections.Counter(), []
+    moves = []
     for i in ids():
         log = os.path.join(out, i + ".log")
         key = os.path.join(back, i + ".musicxml")
@@ -308,6 +376,9 @@ def score(style, notes=True):
                 status = f"misaligned: {len(rs)} staves, key {len(ks)} staves"
                 tally.lost(i, kmarks, ks)
             else:
+                kbars, key_moved = key_as_printed(kroot, rroot, ks, kbars, rs, rbars)
+                for m in key_moved:
+                    moves.append(f"{i} {m}")
                 # the bars paired by what they hold: where the reader counts a bar more or fewer
                 # (a barline it does not see, or sees where there is none) only that bar is lost
                 pairs = align(kbars, rbars, ks, rs)
@@ -375,6 +446,8 @@ def score(style, notes=True):
         print(f"of the bars it gave as read: {100 * tot['right'] / given:.2f}% right ({tot['wrong']} wrong of {given})")
     for w, n in why.most_common(12):
         print(f"  refused {n:3}: {w}")
+    for m in moves:
+        print(f"  key compared {m}")
     tally.print()
 
 

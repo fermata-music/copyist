@@ -40,7 +40,9 @@ pub fn glyph(name: &str) -> Option<Sym> {
         return sym(DIGIT + d as u32);
     }
     let code = match name {
-        "noteheads.sM1" => 0xE0A0,
+        // (the square breve of the neomensural style, as editions of old music set it: `r` the
+        // one drawn for a note on a line)
+        "noteheads.sM1" | "noteheads.sM1neomensural" | "noteheads.srM1neomensural" => 0xE0A0,
         "noteheads.s0" => 0xE0A2,
         "noteheads.s1" => 0xE0A3,
         "noteheads.s2" => 0xE0A4,
@@ -182,6 +184,9 @@ mod tests {
         assert_eq!(g("rests.3"), Some(0xE4E6));
         assert_eq!(g("flags.d4"), Some(0xE243));
         assert_eq!(g("clefs.F_change"), Some(0xE07C));
+        // the neomensural style's square breve, off a line and on one
+        assert_eq!(g("noteheads.sM1neomensural"), Some(0xE0A0));
+        assert_eq!(g("noteheads.srM1neomensural"), Some(0xE0A0));
         // the accidentals by name, and as older versions number them
         assert_eq!(g("accidentals.sharp"), Some(0xE262));
         assert_eq!(g("accidentals.2"), Some(0xE262));
