@@ -84,6 +84,7 @@ MuseScore 4 at its default settings unless said otherwise.
 | real (all 17, as scored) | 17 | 2,539 | library PDFs with their own MusicXML beside them; scored once; every past figure of "real" is over these 17 |
 | realheld (the real set's kept-back 12, from 2 Dec) | 12 | 1,798 | the remainder after `realopen` left; counts only: compiled and measured, never tuned on |
 | realopen (from 2 Dec; PDFs too from 3 Dec) | 5 | 741 | five of the real set's files, MusicXML and PDF, open for study and tuning (below) |
+| cpdl (from 8 Dec) | 4 | 487 in the 3 with a key | CPDL editions that outside fixes were made for, with the edition's MusicXML as key where it has one: MuseScore 3, Finale 2004, Sibelius 8.5 and 23; open (below) |
 
 Nobody looks into the kept-back, fresh, fresh2 or `realheld` sets' bars: only their counts are read.
 A fault found there is described, not fixed against them. The catalogue has no unused songs left,
@@ -150,6 +151,42 @@ stays at 99.80% right, 103 wrong of 50,673.
 The frozen golden set gained 40 test texts, additively (13 and 27): the tests' records went from
 323 to 363 and the texts compiled from 1,389 to 1,429. No old line changed. The working set stays
 at 99.80% right, 103 wrong of 50,673.
+
+### 8 Dec: seven outside fixes landed; the open set `cpdl`; golden frozen again
+
+Seven pull requests from a reader of choral PDFs (fermata-music/copyist#5 to #11) were merged:
+staff lines filled as thin boxes (a MuseScore 3 export), barlines as thin as the stems before a
+thick final one (Finale 2004), Sibelius's and Finale's breves, Sibelius's breve rest and the 8
+under its treble clef, an editorial accidental printed over its note, and two voices' dots printed
+one on the other. Each was read against main alone and all together (`tools/same/against.py`,
+written for this).
+
+- **The four CPDL editions they were made for are the open set `cpdl`** (`c00` to `c03`; three
+  have the edition's MusicXML). Before: one refused, 122 wrong of the 376 staves' bars given as
+  read (67.6% right). After: 4 wrong of 424 (99.1%), nothing unread; `c00` reads but its key
+  counts another number of staves, so its 63 are not compared. They are their editors'
+  editions (CPDL's licence, or the editor's own terms), not public domain: they stay outside the
+  repository.
+- **`realopen`'s `r11`, refused before as "not a notation program's PDF", is read**: its staff
+  lines are filled boxes too. 255 of its 270 staves' bars are right, 12 wrong, 3 unread. The 12
+  are open to study and not looked at yet.
+- **The dots fix was narrowed.** As sent it merged every two dots at one place, which took a dot
+  from two voices' heads set side by side (the working set's 0037, bar 47: 103 wrong to 104) and
+  changed ten kept-back readings. Now dots at one place are one only by a head two chords share,
+  only where the dots as printed fit no chords, and only where both chords come out dotted
+  alike. The working set, `held` and `fresh` read as before.
+- **Known and not mended: one bar of `fresh2` (0256) went from unread to wrong** with the dots
+  fix, narrowed as it is (211 wrong to 212 of 48,935 given as read; unread 715 to 714). It is
+  kept back and was not looked at; it has not been reproduced on the working set.
+- **Golden had drifted before this.** Four kept-back readings at main differed from golden
+  (`held` 0062, 0083, 0169; `fresh2` 0161), most likely since the stem fix of 5 Dec, which was
+  merged where the sets were not at hand. Their counts of right, wrong and unread are golden's,
+  so what moved is not a note. `CONTRIBUTING.md` now says how a change is landed: golden is what
+  main gives, always.
+- Golden was frozen again at 39a3da4 with `cpdl` added: 14 files of readings changed or new in
+  the old sets (`held` 6, `fresh2` 5, `realopen` 3: those above), 12 new for `cpdl`; the texts compiled went from 1,440 to 1,445. The golden
+  before is kept beside it as `before-pzfreo-2026-12-08`. The working set stays at 99.80% right,
+  103 wrong of 50,673.
 
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
