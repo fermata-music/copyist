@@ -348,7 +348,9 @@ def staves_as_printed(kbars, rbars, ks, rs):
     from an edition's own file may list the voices otherwise than the page stacks them). Each
     staff of the reading is given the key's staff most of whose bars it holds, bar for bar; the
     order is changed only where every staff then holds half its bars with notes or more, and
-    more bars agree than in the key's own order."""
+    more bars agree than in the key's own order. With fewer staves in the reading than in the
+    key, those of the key's staves the reading's hold, by the same rule (all the key's, as they
+    were, where a staff of the reading holds none of them so)."""
     n = min(len(kbars), len(rbars))
     def same(kk, rk):
         return sum(1 for b in range(n) if rbars[b].get(rk) and kbars[b].get(kk, []) == rbars[b][rk])
@@ -361,6 +363,9 @@ def staves_as_printed(kbars, rbars, ks, rs):
             return ks
         order.append(best)
         left.remove(best)
+    if len(rs) < len(ks):
+        # (fewer staves on the page: the key's staves they hold, in the page's order)
+        return order
     was = sum(score[(kk, rk)] for kk, rk in zip(ks, rs))
     now = sum(score[(kk, rk)] for kk, rk in zip(order, rs))
     return order if now > was else ks
@@ -449,6 +454,19 @@ def score(style, notes=True):
             rroot, rspans = load_xml(os.path.join(out, i + ".musicxml")), []
             rs, rbars, rnums = xml_bars(rroot, rspans)
             fmn_staves = staves_of(os.path.join(out, i + ".fmn"))
+            absent = 0
+            if len(rs) < len(ks):
+                # staves of the key that are not on the page: a part with no note in it (a
+                # rehearsal piano left empty), or an instrument a choir's copy leaves out. The
+                # page's staves are compared with the key's they hold; a key's staff with notes
+                # that the reading has no staff for stays counted against it
+                on_page = staves_as_printed(kbars, rbars, ks, rs)
+                if len(on_page) == len(rs):
+                    gone = [kk for kk in ks if kk not in on_page]
+                    absent = sum(1 for kk in gone for b in kbars if b.get(kk))
+                    nsb -= sum(1 for kk in gone for b in kbars if not b.get(kk))
+                    moves.append(f"{i} key's staves not on the page left out: {len(gone)}")
+                    ks = on_page
             if len(rs) != len(ks):
                 c["misaligned"] = nsb
                 status = f"misaligned: {len(rs)} staves, key {len(ks)} staves"
@@ -465,6 +483,7 @@ def score(style, notes=True):
                 # (a barline it does not see, or sees where there is none) only that bar is lost
                 pairs = align(kbars, rbars, ks, rs)
                 status = "read"
+                c["misaligned"] = absent
                 if len(rbars) != len(kbars):
                     status = f"read, miscounted: {len(rbars)} bars, key {len(kbars)}"
                 for kb, rb in pairs:

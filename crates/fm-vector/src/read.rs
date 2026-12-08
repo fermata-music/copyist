@@ -1534,9 +1534,10 @@ fn bars_drawn_wide(xs: &[f64], left: f64, right: f64, first_event: f64, sp: f64)
 /// stem ends where its notes are. The system's last barline, at its staves' right end, must be
 /// among them: where it is not, these are not its barlines.
 fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64) -> Vec<f64> {
-    // (a quarter of a space: Encore's barlines, set as glyphs from the system's foot up, end
-    // that far short of a top staff set a little off the glyphs' grid)
-    let near = 0.25 * sp;
+    // (three tenths of a space: Encore's barlines, set as glyphs from the system's foot up, end
+    // short of a top staff set a little off the glyphs' grid, and a printer driver may draw a
+    // staff's barline a quarter of a space off its lines)
+    let near = 0.3 * sp;
     let at_top = |y: f64| staves.iter().any(|s| (s.top() - y).abs() <= near);
     let at_bottom = |y: f64| staves.iter().any(|s| (s.bottom() - y).abs() <= near);
     let mut by_x: BTreeMap<i64, Vec<&crate::page::VLine>> = BTreeMap::new();
@@ -1546,13 +1547,25 @@ fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64
     }) {
         by_x.entry((v.x * 10.0).round() as i64).or_default().push(v);
     }
+    // (a stem has its notehead at it: stems of one length on every staff at one place, each
+    // from its staff's top line to the bottom one, are a chord's)
+    let stem = |v: &crate::page::VLine| {
+        pg.glyphs.iter().any(|g| {
+            smufl::head(g.code).is_some()
+                && g.x0 - 0.3 * sp <= v.x
+                && v.x <= g.x1 + 0.3 * sp
+                && v.y0 - sp <= g.y
+                && g.y <= v.y1 + sp
+        })
+    };
     let xs: Vec<f64> = by_x
         .into_iter()
         .filter(|(_, vs)| {
-            staves.iter().all(|s| {
-                vs.iter()
-                    .any(|v| v.y0 <= s.top() + near && s.bottom() - near <= v.y1)
-            })
+            !vs.iter().any(|v| stem(v))
+                && staves.iter().all(|s| {
+                    vs.iter()
+                        .any(|v| v.y0 <= s.top() + near && s.bottom() - near <= v.y1)
+                })
         })
         .map(|(x, _)| x as f64 / 10.0)
         .collect();
@@ -2289,9 +2302,9 @@ fn read_system(
         })
         .map(|v| (v.x * 10.0).round() / 10.0)
         .collect();
-    if !bars_drawn_wide(&xs, left, right, first_event, sp) {
-        xs.extend(full_height_lines(pg, mine, sp, left, right));
-    }
+    // (and where some are drawn wide, a repeat's or an ending's, the plain ones between them
+    // may still be as thin as the stems)
+    xs.extend(full_height_lines(pg, mine, sp, left, right));
     xs.extend(thinner_than_stems(pg, mine, sp, left, right));
     if !bars_drawn_wide(&xs, left, right, first_event, sp) {
         xs.extend(barlines_outside(pg, mine, sp, left, right));

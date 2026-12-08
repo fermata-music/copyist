@@ -111,7 +111,45 @@ fn holds_two_wholes(s: &Seen) -> bool {
             xs.sort_by(f64::total_cmp);
             xs.windows(2).any(|w| w[1] - w[0] > 1.5 * s.sp)
         })
-    })
+    }) || holds_more_in_open_heads(s)
+}
+
+/// Or a bar in which two staves each have whole and half notes, one after the other, of two
+/// wholes together (a whole and two halves; four halves): what a bar of 4/2 holds. Less says
+/// nothing, for on one staff two voices' notes may stand at three places in a bar of four
+/// quarters (a whole, and a half entering on its second beat); a system of one staff says it
+/// alone. Heads within a space and a half of the one before are a chord's, or two voices' on
+/// one beat, and count once, as the longer.
+fn holds_more_in_open_heads(s: &Seen) -> bool {
+    let over = |gs: &Vec<Glyph>, e: &[f64]| {
+        let mut heads: Vec<(f64, i64)> = gs
+            .iter()
+            .filter(|g| e[0] < g.x0 && g.x0 < e[1])
+            .filter_map(|g| match g.code {
+                0xE0A2 => Some((g.x0, 4)),
+                0xE0A3 => Some((g.x0, 2)),
+                _ => None,
+            })
+            .collect();
+        heads.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut held = 0;
+        let mut last: Option<(f64, i64)> = None;
+        for (x, q) in heads {
+            match last {
+                Some((at, was)) if x - at <= 1.5 * s.sp => held += (q - was).max(0),
+                _ => held += q,
+            }
+            last = Some((
+                x,
+                q.max(last.filter(|l| x - l.0 <= 1.5 * s.sp).map_or(0, |l| l.1)),
+            ));
+        }
+        held >= 8
+    };
+    let need = s.staff_glyphs.len().min(2);
+    s.edges
+        .windows(2)
+        .any(|e| s.staff_glyphs.iter().filter(|gs| over(gs, e)).count() >= need)
 }
 
 /// Each staff's time through a system. A signature at the system's start stands before its first
@@ -469,6 +507,24 @@ mod tests {
         let t = read(&seen(&old, &staves, &names, &edges), &was).unwrap();
         assert_eq!((t.score[0], t.score_signs[0]), ((4, 2), None));
         assert_eq!(said(t.score[0], t.score_signs[0]), "4/2");
+        // a whole note and two half notes one after the other are a bar of two wholes; a whole
+        // note with a half note at its place and another after it is not
+        let more = vec![vec![
+            g(smufl::CUT, 30.0),
+            g(0xE0A2, 80.0),
+            g(0xE0A3, 120.0),
+            g(0xE0A3, 160.0),
+        ]];
+        let t = read(&seen(&more, &staves, &names, &edges), &was).unwrap();
+        assert_eq!(t.score[0], (4, 2));
+        let chord = vec![vec![
+            g(smufl::CUT, 30.0),
+            g(0xE0A2, 80.0),
+            g(0xE0A3, 81.0),
+            g(0xE0A3, 140.0),
+        ]];
+        let t = read(&seen(&chord, &staves, &names, &edges), &was).unwrap();
+        assert_eq!(t.score[0], (2, 2));
     }
 
     #[test]
