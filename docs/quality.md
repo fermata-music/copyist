@@ -340,6 +340,15 @@ figure, below.
   reading by reading before every merge: that told which kept-back scores a change moved, every
   time, with no line in the ledger. The kept-back corpus's frozen readings are no longer kept
   up. `held.py` now keeps each score's counts and sets them beside the scoring before.
+- **`cpdlheld`, scored once at the merge (`held.py`; its second line in the ledger)**: of the
+  bars given as read 97.04% right (12,508 right, 381 wrong, 897 unread), 8 of 49 scores refused.
+  At main before, with the scorer as it then was: 91.64% (9,131 right, 833 wrong, 1,515
+  unread), 20 refused. The scorer changed between the two, so the step is the reader's and the
+  scorer's together; the open set's own step by the scorer alone was 94.1% to 94.5%. By
+  program: MuseScore 99.28%, Finale 99.20%, Dorico 98.20%, Sibelius 97.62%, capella 89.33%,
+  LilyPond 79.25% (two scores compared; three refused). Both of NoteWorthy's and one of Encore's
+  two are refused still: what was mended on the open set's did not reach them. Nothing of the
+  set was looked at; these are counts.
 - **The CPDL draw is in the repository** (`tools/corpus/draw_cpdl.js`, `build_cpdl.py`), for
   the next kept-back set.
 - **A PDF read twice was not always read the same**: the freeze showed it (`c11`, `c17`). The
