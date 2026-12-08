@@ -169,63 +169,99 @@ pub fn dots_by_column(out: &[Ev], heads: &[Glyph], inside: &[Glyph], sp: f64) ->
         if dots.is_empty() || first - right > 1.4 * sp || last < right {
             continue;
         }
-        dots.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x0.total_cmp(&b.x0)));
-        // (two voices' dots printed one on the other, as Sibelius sets a unison's, are one
-        // place, as their heads are: only where they are the same, as unclaimed_dots matches
-        // a dot taken by its place)
-        dots.dedup_by(|a, b| key(a) == key(b));
+        dots.sort_by(|a, b| a.y.total_cmp(&b.y));
         // each choice of how many dots each chord has (none, one or two; a dotted chord dots
         // every head) whose heads the dots then match in order of height: how far off they stand
         let n = group.len();
-        let mut fits: Vec<Fit> = Vec::new();
-        for choice in 1..3usize.pow(n as u32) {
-            let many: Vec<usize> = (0..n).map(|k| choice / 3usize.pow(k as u32) % 3).collect();
-            // a chord all of whose black heads are another dotted chord's (one head, two
-            // stems) is taken first as dotted as that chord is (the head's dots both notes'),
-            // and marked so, for the bar may read only with them one voice's
-            if (0..n).any(|k| many[k] == 0 && heads_dotted_by_another(out, &group, &many, k)) {
-                continue;
-            }
-            let mut hs: Vec<(usize, f64, f64, (u64, u64))> = Vec::new();
-            for (k, &i) in group.iter().enumerate() {
-                // (two voices' heads printed one on the other are one place)
-                let mut at: Vec<(u64, u64)> = out[i].heads.iter().map(key).collect();
-                at.sort();
-                at.dedup();
-                // (a head two chords share, dotted alike, has its dots once)
-                at.retain(|p| !shared_before(out, &group, &many, k, p));
-                for _ in 0..many[k] {
-                    hs.extend(
-                        at.iter()
-                            .map(|p| (k, f64::from_bits(p.1), out[i].right(), *p)),
-                    );
+        let fits_of = |dots: &[&Glyph]| {
+            let mut fits: Vec<Fit> = Vec::new();
+            for choice in 1..3usize.pow(n as u32) {
+                let many: Vec<usize> = (0..n).map(|k| choice / 3usize.pow(k as u32) % 3).collect();
+                // a chord all of whose black heads are another dotted chord's (one head, two
+                // stems) is taken first as dotted as that chord is (the head's dots both notes'),
+                // and marked so, for the bar may read only with them one voice's
+                if (0..n).any(|k| many[k] == 0 && heads_dotted_by_another(out, &group, &many, k)) {
+                    continue;
+                }
+                let mut hs: Vec<(usize, f64, f64, (u64, u64))> = Vec::new();
+                for (k, &i) in group.iter().enumerate() {
+                    // (two voices' heads printed one on the other are one place)
+                    let mut at: Vec<(u64, u64)> = out[i].heads.iter().map(key).collect();
+                    at.sort();
+                    at.dedup();
+                    // (a head two chords share, dotted alike, has its dots once)
+                    at.retain(|p| !shared_before(out, &group, &many, k, p));
+                    for _ in 0..many[k] {
+                        hs.extend(
+                            at.iter()
+                                .map(|p| (k, f64::from_bits(p.1), out[i].right(), *p)),
+                        );
+                    }
+                }
+                if hs.len() != dots.len() {
+                    continue;
+                }
+                hs.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let off: Vec<f64> = hs
+                    .iter()
+                    .zip(dots)
+                    .map(|(h, d)| (h.1 - d.y).abs())
+                    .collect();
+                let past = hs.iter().zip(dots).all(|(h, d)| d.x0 > h.2);
+                // (a note's second dot stands after its first, not over or under it)
+                let twice = (0..hs.len()).any(|a| {
+                    (0..a).any(|b| {
+                        (hs[a].0, hs[a].1) == (hs[b].0, hs[b].1)
+                            && (dots[a].x0 - dots[b].x0).abs() < 0.3 * sp
+                    })
+                });
+                let past = past && !twice;
+                if past && off.iter().all(|&o| o < 0.65 * sp) {
+                    let pairs = hs
+                        .iter()
+                        .zip(dots)
+                        .map(|(h, d)| (h.0, key(d), h.3))
+                        .collect();
+                    fits.push((off.iter().sum(), many, pairs));
                 }
             }
-            if hs.len() != dots.len() {
-                continue;
-            }
-            hs.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let off: Vec<f64> = hs
-                .iter()
-                .zip(&dots)
-                .map(|(h, d)| (h.1 - d.y).abs())
-                .collect();
-            let past = hs.iter().zip(&dots).all(|(h, d)| d.x0 > h.2);
-            // (a note's second dot stands after its first, not over or under it)
-            let twice = (0..hs.len()).any(|a| {
-                (0..a).any(|b| {
-                    (hs[a].0, hs[a].1) == (hs[b].0, hs[b].1)
-                        && (dots[a].x0 - dots[b].x0).abs() < 0.3 * sp
-                })
+            fits
+        };
+        let mut fits = fits_of(&dots);
+        // (two voices' dots printed one on the other, as Sibelius sets those of a unison's one
+        // head, are one dot, and say both voices are dotted alike: only by a head two of the
+        // chords share, and only where the dots as printed fit no chords, for two voices' heads
+        // set side by side may have their dots at one place too, a dot each; and only dots at
+        // the very same place, as unclaimed_dots knows a dot taken by its place)
+        if fits.is_empty() {
+            // the chords of the group that share a head by the dot `d`
+            let sharing = |d: &Glyph| -> Vec<usize> {
+                (0..n)
+                    .filter(|&k| {
+                        out[group[k]].heads.iter().any(|h| {
+                            (h.y - d.y).abs() < 0.65 * sp
+                                && (0..n).any(|o| o != k && has_head(&out[group[o]], &key(h)))
+                        })
+                    })
+                    .collect()
+            };
+            let mut once = dots.clone();
+            once.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x0.total_cmp(&b.x0)));
+            let mut both: Vec<Vec<usize>> = Vec::new();
+            once.dedup_by(|a, b| {
+                let ks = sharing(a);
+                let same = key(a) == key(b) && !ks.is_empty();
+                if same {
+                    both.push(ks);
+                }
+                same
             });
-            let past = past && !twice;
-            if past && off.iter().all(|&o| o < 0.65 * sp) {
-                let pairs = hs
-                    .iter()
-                    .zip(&dots)
-                    .map(|(h, d)| (h.0, key(d), h.3))
-                    .collect();
-                fits.push((off.iter().sum(), many, pairs));
+            if once.len() < dots.len() {
+                fits = fits_of(&once);
+                fits.retain(|(_, many, _)| {
+                    both.iter()
+                        .all(|ks| many[ks[0]] > 0 && ks.iter().all(|&k| many[k] == many[ks[0]]))
+                });
             }
         }
         fits.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -734,6 +770,31 @@ mod tests {
             two.iter().map(|d| (d.dots, d.doubt)).collect::<Vec<_>>(),
             one.iter().map(|d| (d.dots, d.doubt)).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn dots_printed_one_on_the_other_by_a_shared_head_dot_both_voices_or_neither() {
+        // a black head and a half note's hollow one at one place, a dot printed twice there:
+        // not the black note dotted and the half note plain
+        let mut out = [chord(100.0, &[20.0], false), chord(100.0, &[20.0], true)];
+        out[1].heads[0].code = 0xE0A3;
+        let two = said(&out, &[dot(117.0, 15.0), dot(117.0, 15.0)]);
+        assert!(two[0].dots != Some(1) || two[1].dots != Some(0));
+        assert!(two[0].dots != Some(0) || two[1].dots != Some(1));
+    }
+
+    #[test]
+    fn two_voices_dots_at_one_place_by_heads_side_by_side_are_a_dot_each() {
+        // a note and a chord with that note in it, set side by side, each voice's dot for the
+        // note printed at the one place (MuseScore): three dots for three heads, none merged
+        let out = [
+            chord(100.0, &[20.0], true),
+            chord(113.0, &[20.0, 40.0], false),
+        ];
+        let dots = [dot(130.0, 15.0), dot(130.0, 15.0), dot(130.0, 35.0)];
+        let s = said(&out, &dots);
+        assert_eq!((s[0].dots, s[1].dots), (Some(1), Some(1)));
+        assert_eq!((s[0].doubt, s[1].doubt), (None, None));
     }
 
     #[test]
