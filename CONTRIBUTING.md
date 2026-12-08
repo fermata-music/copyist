@@ -64,9 +64,13 @@ or tools only. A change to `crates/` waits for the check.
     committed tree, scores a commit once, prints counts (the set's, each program's, each score's
     by name), deletes the readings it made, and writes a line in the corpus's `ledger.tsv`. The
     ledger is part of the number: a set scored ten times is worn, and says so.
-  - *Fresh*: when a kept-back set is worn, or a target is claimed, a new one is drawn (for CPDL,
-    the same draw with the next seed) and scored once. The worn set is then opened and joins the
-    sets worked on.
+  - *Fresh*: when a kept-back set is worn, or a target is claimed, a new one is drawn and scored
+    once. The worn set is then opened and joins the sets worked on. For CPDL the draw is
+    `tools/corpus/draw_cpdl.js`, run in a person's own browser (CPDL asks its visitors to show
+    they are people) with a new seed and the numbers `python tools/corpus/build_cpdl.py have
+    SETS...` gives for both corpora, so that no edition is drawn twice; then
+    `build_cpdl.py add DOWNLOADS PICKS.json SET PREFIX --kept` makes the set, blind to what its
+    scores hold. The draw's picks file is kept with the set: it is the record of the draw.
 - **Two corpora, two goldens.** The sets worked on and their golden are one private repository
   (`copyist-corpus`); the kept-back sets, their keys, their frozen readings and the ledger are
   another (`copyist-heldout`), which a session that works on the reader does not need and should
