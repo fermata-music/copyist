@@ -1258,6 +1258,7 @@ pub fn read_staff_bar(
             }
         }
     }
+    editorial_signs(&mut out, &mut accs, &inside, bottom, sp);
     crate::doubt::unclaimed_signs(&mut out, &accs, sp);
     if out.iter().any(|c| unison_on_one_stem(c, sp)) {
         return Err(Untaken::new("two heads at one place on one stem"));
@@ -1265,6 +1266,58 @@ pub fn read_staff_bar(
     out.sort_by(|a, b| a.x.total_cmp(&b.x).then((!a.is_note()).cmp(&!b.is_note())));
     place_tuplets(pg, &inside, staff, l, r, sp, &mut out);
     Ok(out)
+}
+
+/// An editorial accidental (musica ficta) is printed over its note, above the staff, not
+/// before it: a sign left unclaimed, above the top line, centred over a head and the nearest
+/// head there, at a sign's full size, is that head's. The head above all the chord's others
+/// takes it; one the chord has a sign for already doesn't. Not a sign under the staff (figured
+/// bass), a small one, or one over an ornament or articulation (a trill's).
+fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bottom: f64, sp: f64) {
+    let top = bottom - 4.0 * sp;
+    let marks: Vec<&Glyph> = inside
+        .iter()
+        .filter(|m| (0xE4A0..=0xE4FF).contains(&m.code) || (0xE560..=0xE5FF).contains(&m.code))
+        .collect();
+    accs.retain(|g| {
+        if g.y >= top - 0.5 * sp {
+            return true;
+        }
+        let mid = (g.x0 + g.x1) / 2.0;
+        // the heads it stands over, by how far
+        let mut under: Vec<(f64, usize, usize)> = Vec::new();
+        for (ci, c) in out.iter().enumerate() {
+            if !c.is_note() || c.grace.is_some() {
+                continue;
+            }
+            for (hi, h) in c.heads.iter().enumerate() {
+                let off = h.y - g.y;
+                if ((h.x0 + h.x1) / 2.0 - mid).abs() < 0.6 * sp && sp <= off && off < 6.0 * sp {
+                    under.push((off, ci, hi));
+                }
+            }
+        }
+        under.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let Some(&(_, ci, hi)) = under.first() else {
+            return true;
+        };
+        let h = out[ci].heads[hi];
+        let between = marks
+            .iter()
+            .any(|m| ((m.x0 + m.x1) / 2.0 - mid).abs() < 1.0 * sp && g.y < m.y && m.y < h.y);
+        if between || g.size < 0.85 * h.size {
+            return true;
+        }
+        let c = &mut out[ci];
+        let outer = c.heads.iter().all(|h| h.y >= c.heads[hi].y);
+        let place = c.place_of[hi];
+        if !outer || c.accs.contains_key(&place) {
+            return true;
+        }
+        c.accs
+            .insert(place, (smufl::accidental(g.code).unwrap(), false));
+        false
+    });
 }
 
 /// A tuplet's number as printed (`3`, `5`, `3:2`): its actual and normal notes. A number alone
@@ -3579,6 +3632,82 @@ mod tests {
         let mut e = Ev::new(vec![g], None, Some(up));
         e.dur = dur;
         e
+    }
+
+    #[test]
+    fn a_sign_printed_over_a_note_outside_the_staff_is_its_own() {
+        // staff lines 0 to 4 (bottom 4), a space 1: a sharp over a note on the top line; a
+        // natural under a note below the staff (figured bass, say: not its); a sharp above the
+        // staff over no note
+        let sp = 1.0;
+        let sign = |code: u32, x: f64, y: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 0.8,
+            y,
+            size: 1.0,
+        };
+        let mut out = vec![
+            note(10.0, 0.0, Q::ONE, true),
+            note(20.0, 5.0, Q::ONE, false),
+        ];
+        out[0].place_of = vec![8];
+        out[1].place_of = vec![-2];
+        let mut accs = vec![
+            sign(0xE262, 10.2, -2.0),
+            sign(0xE261, 20.2, 7.5),
+            sign(0xE262, 30.0, -2.0),
+        ];
+        editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+        assert_eq!(out[0].accs.get(&8), Some(&(1, false)));
+        assert!(out[1].accs.is_empty());
+        assert_eq!(accs.len(), 2);
+        // a sign inside the staff is left as it was (a sign before a note, or none of its)
+        let mut out = vec![note(10.0, 2.0, Q::ONE, true)];
+        out[0].place_of = vec![4];
+        let mut accs = vec![sign(0xE262, 10.2, 0.5)];
+        editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+        assert!(out[0].accs.is_empty());
+        assert_eq!(accs.len(), 1);
+    }
+
+    #[test]
+    fn a_sign_over_a_trill_or_a_small_one_or_over_a_chord_s_inner_head_is_not_editorial() {
+        let sp = 1.0;
+        let sign = |x: f64, y: f64, size: f64| Glyph {
+            code: 0xE262,
+            x0: x,
+            x1: x + 0.8,
+            y,
+            size,
+        };
+        let head = |x: f64| {
+            let mut e = note(x, 0.0, Q::ONE, true);
+            e.place_of = vec![8];
+            e
+        };
+        // a trill between the sharp and the note: the trill's
+        let trill = Glyph {
+            code: 0xE566,
+            x0: 10.0,
+            x1: 11.2,
+            y: -1.5,
+            size: 1.0,
+        };
+        let mut out = vec![head(10.0)];
+        let mut accs = vec![sign(10.2, -3.0, 1.0)];
+        editorial_signs(&mut out, &mut accs, &[trill], 4.0, sp);
+        assert!(out[0].accs.is_empty());
+        // a sharp at a small size
+        let mut accs = vec![sign(10.2, -2.0, 0.6)];
+        editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+        assert!(out[0].accs.is_empty());
+        // a head that has its own sign keeps it
+        out[0].accs.insert(8, (0, false));
+        let mut accs = vec![sign(10.2, -2.0, 1.0)];
+        editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+        assert_eq!(out[0].accs.get(&8), Some(&(0, false)));
+        assert_eq!(accs.len(), 1);
     }
 
     #[test]
