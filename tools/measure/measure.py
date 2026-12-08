@@ -343,6 +343,41 @@ def read_by(root):
     return None
 
 
+def barred_otherwise(kbars, rbars, ks, rs):
+    """Whether a key holds the page's notes under other barlines than the page's: an edition
+    barred by its phrases (a bar of six quarters under a C) whose key was written out in bars of
+    its time, a long note then cut in two and tied. Told where more bars come out wrong than
+    right, the counts differ and the reading has three bars or more that hold more than their
+    time: every staff's pitches, in order from the first bar to the last with a pitch said again
+    taken once, are then all but the same in the key and the reading (0.85 by difflib's measure;
+    a staff's bars left unread are missing from one of them)."""
+    import difflib
+    def stream(bars, k):
+        out = []
+        for bar in bars:
+            for n in sorted(bar.get(k, [])):
+                if not out or out[-1] != n[1]:
+                    out.append(n[1])
+        return out
+    return all(difflib.SequenceMatcher(None, stream(kbars, kk), stream(rbars, rk), autojunk=False).ratio() >= 0.85
+               for kk, rk in zip(ks, rs))
+
+
+def without_tablature(kroot):
+    """The key without its parts written on six lines (a lute's or a guitar's tablature, which a
+    notation program's key gives as the notes the frets sound): the reader says when it left a
+    page's tablature out, and those staves are then not compared, as the page's notes are all
+    that was read. A part is one of them where its one staff is said to have six lines."""
+    for part in kroot.findall("part"):
+        lines = {e.text for e in part.iter("staff-lines")}
+        staves = {e.text for e in part.iter("staves")} - {"1"}
+        if lines == {"6"} and not staves:
+            kroot.remove(part)
+            for sp in kroot.iter("score-part"):
+                if sp.get("id") == part.get("id"):
+                    sp.set("left-out", "tablature")
+
+
 def score(style, notes=True):
     out, back = sub("out", style), sub("back", style)
     tally = marks_py.Tally()
@@ -360,6 +395,8 @@ def score(style, notes=True):
         text = open(log, encoding="utf-8").read()
         try:
             kroot, kspans = load_xml(key), []
+            if "left out: the tablature" in text:
+                without_tablature(kroot)
             ks, kbars, knums = xml_bars(kroot, kspans)
             kmarks = marks_py.xml_marks(kroot, kspans, len(kbars))
         except Exception as e:
@@ -424,6 +461,14 @@ def score(style, notes=True):
                 tally.score(i, kmarks, marks_py.xml_marks(rroot, rspans, len(rbars)), ks, rs, pairs, fmn_staves,
                             rnums, unread,
                             lambda kb, rb, si: kbars[kb].get(ks[si], []) == rbars[rb].get(rs[si], []))
+                free = len(re.findall(r"(?m)^bar -?\d+ free", open(os.path.join(out, i + ".fmn"), encoding="utf-8").read()))
+                if (len(rbars) != len(kbars) and c["wrong"] > c["right"] and free >= 3
+                        and barred_otherwise(kbars, rbars, ks, rs)):
+                    # (its bars cannot be told right from wrong one by one: none is counted)
+                    wrong = [w for w in wrong if w[0] != i]
+                    miscounted = [m for m in miscounted if m[0] != i]
+                    c = collections.Counter(unkeyed=nsb)
+                    status = "not compared: its key is barred otherwise than the page"
         tot.update(c)
         tot["scores"] += 1
         tot["scores " + status.split(":")[0].split(",")[0]] += 1

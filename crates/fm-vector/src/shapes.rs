@@ -22,6 +22,9 @@ enum Of {
     M,
     /// A music font never seen with a name.
     E,
+    /// capella's music font as a printer driver embeds it, its glyphs numbered as the font
+    /// file has them and with no Unicode: learnt from one score, each glyph looked at.
+    C,
 }
 use Of::*;
 
@@ -33,6 +36,7 @@ pub fn by_shape(sig: u64) -> Option<(Role, u8)> {
         O => Role::Main(Family::Opus),
         M => Role::Main(Family::Maestro),
         E => Role::Main(Family::Either),
+        C => Role::Main(Family::Capella),
         S => Role::Special,
         T => Role::Marks,
     };
@@ -45,6 +49,7 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x001E88E07A9EF10F, M, 0x66),
     (0x00D053948BF6B4C8, S, 0xD4),
     (0x01F8B447F2E9EFCD, E, 0x77),
+    (0x0230ACE22E1C4765, C, 0x49),
     (0x023D04A4117F41D2, M, 0x7E),
     (0x030577F2CDCB0B04, M, 0x70),
     (0x041E5D5C91E70C92, O, 0x33),
@@ -88,6 +93,7 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x1E3DC3F4F794D7C4, M, 0x55),
     (0x1F367E3CA53EC092, M, 0xC4),
     (0x1FEC86937E46D0E2, M, 0x70),
+    (0x2000D9692B86A545, C, 0x4A),
     (0x2014F35750201047, T, 0x9F),
     (0x22072F7895666A6A, O, 0x26),
     (0x22497FBB619CDA8F, M, 0x3F),
@@ -121,6 +127,7 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x34FFF5AC94E2610A, O, 0x33),
     (0x353E6F59ABF11246, O, 0x6A),
     (0x35ECD3FC957A0DA8, M, 0x3F),
+    (0x35F0D4939DA72B89, C, 0xE2),
     (0x360F9A0B647A976D, M, 0x36),
     (0x36C26C0BC95253EF, T, 0xA0),
     (0x3A2894971A2B8E2C, T, 0x70),
@@ -128,12 +135,14 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x3C18E5052AAFF6D6, M, 0x6A),
     (0x3C457B6917BDE957, M, 0x6E),
     (0x3EBBAE86ABF1B034, M, 0x55),
+    (0x3EC1A6402C465F16, C, 0x51),
     (0x40031741A9DE56E3, T, 0x36),
     (0x4125B7D8BED6324B, M, 0xCE),
     (0x43DCCB80BBCA8094, M, 0x38),
     (0x46360013FCB80406, M, 0x46),
     (0x468602DB57E11647, T, 0xA1),
     (0x46E9863A65C622C8, M, 0xA1),
+    (0x4767167C4F953E2A, C, 0x4B),
     (0x4891B15B39EDA00E, M, 0x3F),
     (0x4911649D0D88DF25, M, 0x32),
     (0x49A236F03217B661, M, 0x3E),
@@ -143,7 +152,9 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x4A2C9A8CDB9E9715, M, 0x50),
     (0x4AA4F48755D83D98, M, 0x26),
     (0x4B1A521715D107F5, O, 0x72),
+    (0x4C5DA350969E87CE, C, 0xFE),
     (0x4F6F973982119BF2, M, 0x26),
+    (0x4FA21FD9D164EF13, C, 0xE5),
     (0x532A48675CC21E11, M, 0xFA),
     (0x548055B4477A88D6, M, 0xA7),
     (0x54B174A3093FC4FB, S, 0xD3),
@@ -204,6 +215,7 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x7FA64A4FF533A1F9, M, 0xB0),
     (0x7FD878E54937F29A, M, 0xC3),
     (0x7FEDF435BDAFB358, S, 0x59),
+    (0x81613BC99D73B2BE, C, 0xE3),
     (0x81A1A79F4BA55233, O, 0x26),
     (0x81E970FE5FF54736, M, 0xCF),
     (0x832038C2DB863A1C, O, 0x32),
@@ -215,6 +227,7 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0x87B9ADD4C0DE1088, M, 0x26),
     (0x888F67CB9B6E6B89, O, 0x23),
     (0x8950E0D7B8D68B93, M, 0x50),
+    (0x8A34DC7F9EB23D61, C, 0x53),
     (0x8A63A4D4F79B8BF3, E, 0x4A),
     (0x8AAEA292100D8279, M, 0x34),
     (0x8B06BDD8D1EB04A5, M, 0x2D),
@@ -264,12 +277,12 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0xABAFD7B7CA8C8FE1, S, 0x7B),
     (0xABCF9C7893522822, M, 0xE4),
     (0xABF2FF462753FDB3, S, 0x65),
-    // the 8 by a clef an octave off (Sibelius 7, its font's name and codes gone)
     (0xAD06F605007FD055, S, 0xDC),
     (0xAD3CE205AC967747, O, 0x34),
     (0xAE44082F6226B11D, M, 0x3C),
     (0xAE5727854BB5FF68, M, 0x62),
     (0xAFA71A01BFEC7E6D, M, 0x2A),
+    (0xB015908041C1711D, C, 0xE4),
     (0xB0D2F81D3967F5C6, M, 0x70),
     (0xB1263F9EECF02806, M, 0x4A),
     (0xB14A7B0959E8E4A6, O, 0x4A),
@@ -291,11 +304,13 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0xBE3C1E6371180EFD, E, 0x63),
     (0xBED00CF9B55753C8, M, 0xA8),
     (0xBFB20A2C250D7A92, M, 0x6A),
+    (0xC17A586CC3707A50, C, 0x2E),
     (0xC2083E692A8BA4C8, O, 0x3E),
     (0xC3B9F17C673C61D7, O, 0x62),
     (0xC3E21BDA17E3C6AF, M, 0x75),
     (0xC419C907362CBFF6, O, 0x4A),
     (0xC46BCBDD34AC8048, M, 0x23),
+    (0xC571E1D1A185F2F8, C, 0x34),
     (0xC64D1AEFF53A0367, M, 0xE4),
     (0xC6D6AE39EDE9F035, M, 0x56),
     (0xC6FD6243B57F25AA, M, 0x62),
@@ -320,6 +335,7 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0xD3C6B18C5599E272, M, 0xC8),
     (0xD4017035DFCAB20C, O, 0xC5),
     (0xD4C382A4FD683989, M, 0x70),
+    (0xD631CBE62CF5EF9D, C, 0x32),
     (0xD651F05CA6E3ECD5, M, 0x66),
     (0xD706EE7C766F3DE3, M, 0xBA),
     (0xD73AF3481606DBD6, M, 0x46),
@@ -375,14 +391,24 @@ const SHAPES: &[(u64, Of, u8)] = &[
     (0xF8F5336888851C4F, E, 0x23),
     (0xF8F9620049F4B383, M, 0x67),
     (0xF8FE2BE3656B0E31, M, 0x23),
+    (0xF9C1ADB08E033BEF, C, 0x41),
     (0xFA97A128DFCA6EAD, M, 0xCF),
     (0xFAB9CDD7ABE9C0DC, M, 0x37),
+    (0xFD0FEC50A5B3FE25, C, 0x48),
     (0xFDC16E5B6C0AC814, O, 0x2E),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capella_s_font_as_a_driver_embeds_it_is_known_by_its_outlines() {
+        // its black notehead and its treble clef, at capella's bytes
+        let capella = Role::Main(Family::Capella);
+        assert_eq!(by_shape(0x4FA21FD9D164EF13), Some((capella, 0xE5)));
+        assert_eq!(by_shape(0xF9C1ADB08E033BEF), Some((capella, 0x41)));
+    }
 
     #[test]
     fn the_table_is_in_order_and_knows_a_notehead() {

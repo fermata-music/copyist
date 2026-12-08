@@ -163,6 +163,8 @@ pub struct Page {
     /// The images drawn on the page, as the ink they leave: a program that prints its music
     /// font's glyphs as pictures (Musicnotes, Windows' Print to PDF) draws each glyph so.
     pub pictures: Vec<Picture>,
+    /// Whether its noteheads are a tune book's shapes, read as the usual heads.
+    pub shape_heads: bool,
 }
 
 /// An image as drawn: its box on the page and where it leaves ink.
@@ -376,12 +378,20 @@ fn shape_roles(by_font: &HashMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
         }
         let coded = out.get(&key).copied();
         let (mut heads, mut known, mut differ) = (0, 0, 0);
+        let mut capella = 0;
         for g in gs {
             let Some((role, byte)) = shapes::by_shape(g.sig) else {
                 continue;
             };
+            // (capella's outlines are known only in part: a font whose codes say its bytes
+            // keeps them)
+            if coded.is_some() && role == Role::Main(Family::Capella) {
+                continue;
+            }
             known += 1;
-            if matches!(role, Role::Main(_)) && legacy::is_head(byte) {
+            if role == Role::Main(Family::Capella) {
+                capella += usize::from(legacy::is_capella_head(byte));
+            } else if matches!(role, Role::Main(_)) && legacy::is_head(byte) {
                 heads += 1;
             }
             if let Some((_, d)) = coded {
@@ -392,11 +402,15 @@ fn shape_roles(by_font: &HashMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
             }
         }
         let by_shape = match coded {
-            None => heads >= 8 && known * 2 > gs.len(),
+            None => heads.max(capella) >= 8 && known * 2 > gs.len(),
             Some(_) => known >= 8 && differ * 10 > known,
         };
         if by_shape {
-            out.insert(key, (Role::Main(Family::Either), Decoding::Shape));
+            let family = match capella > heads {
+                true => Family::Capella,
+                false => Family::Either,
+            };
+            out.insert(key, (Role::Main(family), Decoding::Shape));
         } else if coded.is_none() && known >= 3 && known * 2 > gs.len() {
             companions.push(key);
         }
@@ -467,7 +481,6 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
             })
             .count()
     };
-    let heads = |gs: &[&Drawn], d: Decoding| heads_of(gs, d, legacy::is_head);
     // the music fonts first: their decoding is the companions' too
     let mut doc_decoding = None;
     let mut doc_family = Family::Either;
@@ -477,9 +490,14 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
             continue;
         }
         let named = names.get(&key).and_then(|n| legacy::role_by_name(n));
+        // (a font whose name says it has a layout of its own has its noteheads at its bytes)
+        let its_head: fn(u8) -> bool = match named {
+            Some(Role::Main(Family::NoteWorthy)) => legacy::is_noteworthy_head,
+            _ => legacy::is_head,
+        };
         let (mut best, mut n) = legacy::DECODINGS
             .iter()
-            .map(|&d| (d, heads(gs, d)))
+            .map(|&d| (d, heads_of(gs, d, its_head)))
             .max_by_key(|&(_, n)| n)
             .unwrap();
         // a font with no name that sets more of the capella layout's noteheads than of Sonata's
@@ -1164,27 +1182,33 @@ impl Collect {
     fn clefs_with_a_digit_8(&mut self) {
         const EIGHTS: [u32; 3] = [0xE888, 0xE088, 0xED18];
         let mut taken = Vec::new();
-        for k in 0..self.glyphs.len() {
-            let g = self.glyphs[k];
-            if smufl::clef(g.code).is_none() {
+        for d in 0..self.glyphs.len() {
+            let eight = self.glyphs[d];
+            if !EIGHTS.contains(&eight.code) {
                 continue;
             }
-            let sp = g.size / 4.0;
-            let mid = (g.x0 + g.x1) / 2.0;
-            let found = self.glyphs.iter().position(|d| {
-                EIGHTS.contains(&d.code)
-                    && d.x1 - d.x0 < g.x1 - g.x0
-                    && ((d.x0 + d.x1) / 2.0 - mid).abs() < 0.8 * sp
-                    && lilypond::clef_with_8(g.code, (d.y - g.y) / sp).is_some()
-            });
-            if let Some(d) = found {
-                let below = (self.glyphs[d].y - g.y) / sp;
+            // (an 8 between a clef and the next staff's stands under the one and over the
+            // other: it is the nearer one's)
+            let nearest = (0..self.glyphs.len())
+                .filter(|&k| {
+                    let g = self.glyphs[k];
+                    let sp = g.size / 4.0;
+                    smufl::clef(g.code).is_some()
+                        && eight.x1 - eight.x0 < g.x1 - g.x0
+                        && ((eight.x0 + eight.x1) / 2.0 - (g.x0 + g.x1) / 2.0).abs() < 0.8 * sp
+                        && lilypond::clef_with_8(g.code, (eight.y - g.y) / sp).is_some()
+                })
+                .min_by(|&a, &b| {
+                    let off = |k: usize| (self.glyphs[k].y - eight.y).abs();
+                    off(a).total_cmp(&off(b))
+                });
+            if let Some(k) = nearest {
+                let g = self.glyphs[k];
+                let below = (eight.y - g.y) / (g.size / 4.0);
                 self.glyphs[k].code = lilypond::clef_with_8(g.code, below).unwrap_or(g.code);
                 taken.push(d);
             }
         }
-        taken.sort_unstable();
-        taken.dedup();
         for d in taken.into_iter().rev() {
             self.glyphs.remove(d);
         }
@@ -1238,6 +1262,8 @@ impl Collect {
     }
 
     fn into_page(mut self, width: f64) -> Page {
+        let stems = with_upright_fills(self.vlines.clone(), self.vfills.clone());
+        let shape_heads = shape_heads_as_plain(&mut self.glyphs, &stems);
         let mut counts: HashMap<i64, usize> = HashMap::new();
         for g in self.glyphs.iter().filter(|g| smufl::head(g.code).is_some()) {
             *counts.entry(g.size.round() as i64).or_default() += 1;
@@ -1293,8 +1319,37 @@ impl Collect {
             kerned: None,
             size,
             pictures: self.pictures,
+            shape_heads,
         }
     }
+}
+
+/// Shape-note heads (a tune book's: a triangle, a round, a square and a diamond head for fa, sol,
+/// la and mi, or seven shapes) made the usual heads: a shape tells a singer the note's syllable,
+/// which its place on the staff tells too, and its length is told as a usual head's is. A filled
+/// one is a black head; an open one a half note's with a stem at its side, and a whole note's
+/// with none. Whether any was.
+fn shape_heads_as_plain(glyphs: &mut [Glyph], stems: &[VLine]) -> bool {
+    let mut any = false;
+    for g in glyphs
+        .iter_mut()
+        .filter(|g| (0xE1B0..=0xE1BF).contains(&g.code))
+    {
+        any = true;
+        let w = g.x1 - g.x0;
+        let stemmed = stems.iter().any(|v| {
+            ((v.x - g.x0).abs() < 0.2 * w || (v.x - g.x1).abs() < 0.2 * w)
+                && v.y0 <= g.y + 0.5 * w
+                && v.y1 >= g.y - 0.5 * w
+                && v.y1 - v.y0 > 1.5 * w
+        });
+        g.code = match (g.code % 2 == 1, stemmed) {
+            (true, _) => 0xE0A4,
+            (false, true) => 0xE0A3,
+            (false, false) => 0xE0A2,
+        };
+    }
+    any
 }
 
 /// Guitar chord frames: four or more thin upright lines of one length, side by side at an even
@@ -1699,6 +1754,16 @@ impl Page {
 
     /// Five-line staves, top to bottom.
     pub fn staves(&self) -> Vec<Staff> {
+        self.staves_and_tablatures().0
+    }
+
+    /// The staves of six lines (a lute's or a guitar's tablature: its lines are strings, and
+    /// what stands on them frets, not notes), each its top and bottom line, top to bottom.
+    pub fn tablatures(&self) -> Vec<(f64, f64)> {
+        self.staves_and_tablatures().1
+    }
+
+    fn staves_and_tablatures(&self) -> (Vec<Staff>, Vec<(f64, f64)>) {
         let mut rows: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
         let mut long: Vec<&HLine> = self
             .hlines
@@ -1727,14 +1792,13 @@ impl Page {
         let (long_rows, short_rows): (Vec<_>, Vec<_>) = rows
             .into_iter()
             .partition(|r| extent(&r.1) >= 0.5 * longest);
-        let mut out = self.staves_of_rows(&long_rows);
+        let (mut out, mut tabs) = self.staves_of_rows(&long_rows);
         let mut left_over = Vec::new();
         let mut used = vec![false; long_rows.len()];
         // (the long rows no staff took go on with the short ones)
-        for st in &out {
-            for (k, r) in long_rows.iter().enumerate() {
-                used[k] |= st.lines.contains(&r.0);
-            }
+        for (k, r) in long_rows.iter().enumerate() {
+            used[k] = out.iter().any(|st| st.lines.contains(&r.0))
+                || tabs.iter().any(|t| t.0 <= r.0 && r.0 <= t.1);
         }
         left_over.extend(
             long_rows
@@ -1745,23 +1809,48 @@ impl Page {
         );
         left_over.extend(short_rows);
         left_over.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let more = self.staves_of_rows(&left_over);
-        let beside = |st: &Staff| {
+        let (more, more_tabs) = self.staves_of_rows(&left_over);
+        let beside = |top: f64, bottom: f64| {
             out.iter()
-                .any(|o: &Staff| st.top() <= o.bottom() && o.top() <= st.bottom())
+                .map(|o: &Staff| (o.top(), o.bottom()))
+                .chain(tabs.iter().cloned())
+                .any(|o| top <= o.1 && o.0 <= bottom)
         };
-        let more: Vec<Staff> = more.into_iter().filter(|st| !beside(st)).collect();
+        let more: Vec<Staff> = more
+            .into_iter()
+            .filter(|st| !beside(st.top(), st.bottom()))
+            .collect();
+        let more_tabs: Vec<(f64, f64)> = more_tabs
+            .into_iter()
+            .filter(|t| !beside(t.0, t.1))
+            .collect();
         out.extend(more);
+        tabs.extend(more_tabs);
         out.sort_by(|a, b| a.top().total_cmp(&b.top()));
-        out
+        tabs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (out, tabs)
     }
 
-    /// The five-line staves among rows of long lines (each a height and its pieces' ends).
-    fn staves_of_rows(&self, rows: &[(f64, Vec<(f64, f64)>)]) -> Vec<Staff> {
+    /// The five-line staves among rows of long lines (each a height and its pieces' ends), and
+    /// the six-line ones (tablature), which are no staves of notes.
+    #[allow(clippy::type_complexity)]
+    fn staves_of_rows(&self, rows: &[(f64, Vec<(f64, f64)>)]) -> (Vec<Staff>, Vec<(f64, f64)>) {
         let mut out = Vec::new();
+        let mut tabs = Vec::new();
         let mut i = 0;
         while i + 5 <= rows.len() {
             let run = &rows[i..i + 5];
+            // six lines evenly set, ending together: a tablature
+            if let Some(six) = rows.get(i..i + 6) {
+                let gaps: Vec<f64> = (0..5).map(|j| six[j + 1].0 - six[j].0).collect();
+                let lo = gaps.iter().cloned().fold(f64::MAX, f64::min);
+                let hi = gaps.iter().cloned().fold(f64::MIN, f64::max);
+                if lo > 0.0 && lo < 0.03 * self.width && hi - lo < 0.1 * lo && same_ends(six, lo) {
+                    tabs.push((six[0].0, six[5].0));
+                    i += 6;
+                    continue;
+                }
+            }
             let gaps: Vec<f64> = (0..4).map(|j| run[j + 1].0 - run[j].0).collect();
             let lo = gaps.iter().cloned().fold(f64::MAX, f64::min);
             let hi = gaps.iter().cloned().fold(f64::MIN, f64::max);
@@ -1798,7 +1887,7 @@ impl Page {
                 i += 1;
             }
         }
-        out
+        (out, tabs)
     }
 }
 
@@ -1829,6 +1918,28 @@ mod tests {
         assert_eq!((c.ya, c.yb), (20.0, 20.0));
         assert!(!c.over());
         assert!(c.level(1.0));
+    }
+
+    #[test]
+    fn six_lines_evenly_set_are_a_tablature_and_no_staff() {
+        // a staff of five lines, and under it a lute's six strings
+        let line = |y: f64| HLine {
+            x0: 70.0,
+            x1: 500.0,
+            y,
+            w: 0.5,
+        };
+        let mut hlines: Vec<HLine> = (0..5).map(|k| line(100.0 + 6.0 * k as f64)).collect();
+        hlines.extend((0..6).map(|k| line(200.0 + 7.0 * k as f64)));
+        let pg = Page {
+            width: 600.0,
+            hlines,
+            ..Page::default()
+        };
+        let staves = pg.staves();
+        assert_eq!(staves.len(), 1);
+        assert_eq!(staves[0].top(), 100.0);
+        assert_eq!(pg.tablatures(), vec![(200.0, 235.0)]);
     }
 
     #[test]
@@ -2073,6 +2184,35 @@ mod tests {
     }
 
     #[test]
+    fn shape_note_heads_are_the_usual_heads() {
+        let g = |code: u32, x0: f64| Glyph {
+            code,
+            x0,
+            x1: x0 + 6.0,
+            y: 100.0,
+            size: 20.0,
+        };
+        // a filled triangle, an open square with a stem at its right, an open round with none,
+        // and a usual black head
+        let mut glyphs = vec![
+            g(0xE1B5, 10.0),
+            g(0xE1B2, 30.0),
+            g(0xE1B0, 50.0),
+            g(0xE0A4, 70.0),
+        ];
+        let stems = [VLine {
+            x: 35.8,
+            y0: 80.0,
+            y1: 100.0,
+            w: 0.5,
+        }];
+        assert!(shape_heads_as_plain(&mut glyphs, &stems));
+        let codes: Vec<u32> = glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE0A4, 0xE0A3, 0xE0A2, 0xE0A4]);
+        assert!(!shape_heads_as_plain(&mut glyphs, &stems));
+    }
+
+    #[test]
     fn a_line_drawn_as_a_bundle_of_hairlines_is_one_line() {
         // a staff's line as a PostScript driver prints it: eight strokes 0.06 wide, 0.06 apart;
         // the staff's next line 4.7 under it is another; a short line at the same height is not
@@ -2276,6 +2416,28 @@ mod tests {
         dev.clefs_with_a_digit_8();
         let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
         assert_eq!(codes, vec![0xE052, 0xE050, 0xE050, 0xE088]);
+    }
+
+    #[test]
+    fn an_8_between_two_clefs_is_the_nearer_one_s() {
+        // a tenor's treble clef on the line at 250 with its 8 under it, and the bass clef of the
+        // next staff on the line at 276: the 8 stands over that clef too, but nearer the first
+        let mut dev = Collect::default();
+        let g = |code: u32, x0: f64, x1: f64, y: f64| Glyph {
+            code,
+            x0,
+            x1,
+            y,
+            size: 16.0,
+        };
+        dev.glyphs.extend([
+            g(0xE050, 96.0, 106.0, 250.0),
+            g(0xE888, 99.0, 103.0, 262.0),
+            g(0xE062, 96.0, 107.0, 276.0),
+        ]);
+        dev.clefs_with_a_digit_8();
+        let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE052, 0xE062]);
     }
 
     #[test]

@@ -283,7 +283,12 @@ fn prefatory_end(
             let before = clef_at(f64::MIN, first);
             before.is_some() && before == clef_at(cut, column + sp)
         });
-        return (staves.len() > 1 && !(joined && said_again)).then_some(cut);
+        // (a staff alone has no line to be joined by: its own clef said before the break makes
+        // those notes a first bar, any other clef, or none, an incipit)
+        if staves.len() == 1 {
+            return (!said_again).then_some(cut);
+        }
+        return (!(joined && said_again)).then_some(cut);
     }
     // a voice's range: its notes stand before the staff's first clef, with no barline after them
     let from = staves[0]
@@ -646,6 +651,12 @@ fn read_pass(
             "left out: the parts bound after the score (from page {})",
             page + 1
         ));
+    }
+    if pages.iter().any(|pg| pg.shape_heads) {
+        notices.push("shape-note heads are given as the usual heads".to_string());
+    }
+    if pages.iter().any(|pg| !pg.tablatures().is_empty()) {
+        notices.push("left out: the tablature (its staves of six lines)".to_string());
     }
     let mut total_bars = 0;
     let last_system = systems.len() - 1;
@@ -3574,6 +3585,19 @@ fn read_system(
         crate::longbars::as_its_staves_agree(read, evs, sp, &lens, edges[b + 1]);
         short_bars.insert(b);
     }
+    // a whole bar that holds what its staves agree it holds, not what its time says
+    let mut free_bars: BTreeSet<usize> = BTreeSet::new();
+    for b in 0..groups.len() {
+        if short_bars.contains(&b) || own[b].iter().any(|t| t.is_some()) {
+            continue;
+        }
+        let lens: Vec<Q> = (0..mine.len()).map(|i| len_of(i, b)).collect();
+        let (read, evs) = (&mut all_voices[b], &per_bar[b]);
+        if crate::longbars::free_as_its_staves_agree(read, evs, sp, &lens, edges[b + 1]) {
+            short_bars.insert(b);
+            free_bars.insert(b);
+        }
+    }
     for i in 0..mine.len() {
         let kept = carry.tupleted.entry(names[i].clone()).or_default();
         kept.extend(
@@ -3947,7 +3971,8 @@ fn read_system(
             pickup,
             short,
             free: held > len
-                && crate::longbars::pieces(continues, carry.runs.open, nb).contains(&b),
+                && (free_bars.contains(&b)
+                    || crate::longbars::pieces(continues, carry.runs.open, nb).contains(&b)),
             time: bar_times[b],
             times: times.at.iter().map(|t| t[b]).collect(),
             time_sign: times.score_signs[b],
@@ -6079,6 +6104,29 @@ mod tests {
         assert!(!bars_drawn_wide(&[99.5], 0.0, 100.0, 10.0, 1.0));
         // an opening repeat sign, before the first note: the same
         assert!(!bars_drawn_wide(&[8.0, 99.5], 0.0, 100.0, 10.0, 1.0));
+    }
+
+    #[test]
+    fn a_staff_alone_has_an_incipit_where_its_clef_is_not_said_before_the_break() {
+        // a staff at 10 from 0 to 100, its lines broken from 20 to 27, a treble clef at 30
+        let g = |code: u32, x: f64, y: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 1.2,
+            y,
+            size: 4.0,
+        };
+        let mut st = [staff(10.0)];
+        st[0].breaks = vec![(20.0, 27.0)];
+        let end = |gs: Vec<Glyph>| prefatory_end(&Page::default(), &[gs], &st, 0.0, 100.0);
+        let (clef, head) = (|x: f64| g(0xE050, x, 13.0), |x: f64| g(0xE0A4, x, 12.0));
+        // a note before the break under no clef the reader knows (the source's): an incipit
+        assert_eq!(end(vec![head(15.0), clef(30.0), head(40.0)]), Some(29.5));
+        // under the staff's own clef, said again after the break: a first bar set apart
+        assert_eq!(
+            end(vec![clef(2.0), head(15.0), clef(30.0), head(40.0)]),
+            None
+        );
     }
 
     #[test]
