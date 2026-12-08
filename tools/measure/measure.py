@@ -262,6 +262,150 @@ def xml_bars(root, spans=None):
     return staff_keys, out, nums_out
 
 
+SEMIS = [0, 2, 4, 5, 7, 9, 11]
+
+
+def moved(pitch, diatonic, chromatic, octaves):
+    """A pitch (step, alter, octave) moved as MusicXML's <transpose> says: so many steps and so many
+    semitones, and whole octaves besides; spelled by the steps."""
+    step, alter, octave = pitch
+    semis = 12 * octave + SEMIS[step] + alter + chromatic
+    n = octave * 7 + step + diatonic
+    octave2, step2 = divmod(n, 7)
+    return (step2, semis - (12 * octave2 + SEMIS[step2]), octave2 + octaves)
+
+
+def key_as_printed(kroot, rroot, ks, kbars, rs, rbars):
+    """The key's bars with a part's notes moved to the pitch the page prints, where the key itself
+    or the reading's clef says they may be written at another, and what was moved (for the log).
+
+    A key is an editor's export, not the page. Two things are known to differ, and each is tried
+    only on its own evidence: a part the key marks <transpose> is written there as its player reads
+    it, and the PDF may print it at sounding pitch (or the other way about); and under a clef with
+    an 8 an exporter may write the octave twice, so the key's notes stand an octave from the page's.
+    A part is moved only where the reading's clef for its staff has an 8, or the key has
+    <transpose>, and only if, moved, more of its bars are the reading's than unmoved and at least
+    half of those compared: a part the reader has an octave out for a reason of its own stays wrong."""
+    kparts, rparts = kroot.findall("part"), rroot.findall("part")
+    said = []
+    out = [dict(b) for b in kbars]
+    n = min(len(kbars), len(rbars))
+    for kk, rk in zip(ks, rs):
+        steps, octaves = [((0, 0, 0), "")], [(0, "")]
+        tr = kparts[kk[0]].find(".//transpose")
+        if tr is not None:
+            d = int(float(tr.findtext("diatonic") or 0))
+            c = int(float(tr.findtext("chromatic") or 0))
+            o = int(float(tr.findtext("octave-change") or 0))
+            steps += [((d, c, o), "at sounding pitch (the key has <transpose>)"),
+                      ((-d, -c, -o), "at written pitch (the key has <transpose>)")]
+        for clef in rparts[rk[0]].iter("clef"):
+            if int(clef.get("number", "1")) == rk[1]:
+                if int(float(clef.findtext("clef-octave-change") or 0)):
+                    octaves += [(1, "an octave up (the reading's clef has an 8)"),
+                                (-1, "an octave down (the reading's clef has an 8)")]
+                break
+        tries = [(" and ".join(w for w in (ws, wo) if w), (st[0], st[1], st[2] + o))
+                 for st, ws in steps for o, wo in octaves if ws or wo]
+        if not tries:
+            continue
+        bars = [i for i in range(n) if kbars[i].get(kk)]
+
+        def same(how):
+            # (the reading may count a bar more or fewer: the bars are tried a few apart too)
+            return max(sum(1 for i in bars if 0 <= i + off < len(rbars)
+                           and [(t, moved(p, *how) if how else p, d) for t, p, d in kbars[i][kk]]
+                           == rbars[i + off].get(rk, []))
+                       for off in (0, -1, 1, -2, 2))
+
+        plain = same(None)
+        best = max(tries, key=lambda t: same(t[1]))
+        got = same(best[1])
+        if got > plain and 2 * got >= len(bars):
+            for i in range(len(out)):
+                if kk in out[i]:
+                    out[i][kk] = [(t, moved(p, *best[1]), d) for t, p, d in out[i][kk]]
+            said.append(f"staff {ks.index(kk) + 1} {best[0]}: {got} of {len(bars)} bars the reading's, {plain} unmoved")
+    return out, said
+
+
+# Programs that make MusicXML by reading a PDF or a scan: what they write is another reader's
+# reading of the page, not what the page was engraved from.
+READERS = ("PDFtoMusic", "SmartScore", "SharpEye", "PhotoScore", "Audiveris", "capella-scan", "ScanScore", "PlayScore")
+
+
+def read_by(root):
+    """The PDF or scan reader a key says wrote it, if one did."""
+    for sw in root.iter("software"):
+        for r in READERS:
+            if r.lower() in (sw.text or "").lower():
+                return r
+    return None
+
+
+def staves_as_printed(kbars, rbars, ks, rs):
+    """The key's staves in the page's order, where the key has its parts in another (a key made
+    from an edition's own file may list the voices otherwise than the page stacks them). Each
+    staff of the reading is given the key's staff most of whose bars it holds, bar for bar; the
+    order is changed only where every staff then holds half its bars with notes or more, and
+    more bars agree than in the key's own order. With fewer staves in the reading than in the
+    key, those of the key's staves the reading's hold, by the same rule (all the key's, as they
+    were, where a staff of the reading holds none of them so)."""
+    n = min(len(kbars), len(rbars))
+    def same(kk, rk):
+        return sum(1 for b in range(n) if rbars[b].get(rk) and kbars[b].get(kk, []) == rbars[b][rk])
+    noted = {rk: sum(1 for b in range(n) if rbars[b].get(rk)) for rk in rs}
+    score = {(kk, rk): same(kk, rk) for kk in ks for rk in rs}
+    left, order = list(ks), []
+    for rk in rs:
+        best = max(left, key=lambda kk: score[(kk, rk)])
+        if 2 * score[(best, rk)] < max(noted[rk], 1):
+            return ks
+        order.append(best)
+        left.remove(best)
+    if len(rs) < len(ks):
+        # (fewer staves on the page: the key's staves they hold, in the page's order)
+        return order
+    was = sum(score[(kk, rk)] for kk, rk in zip(ks, rs))
+    now = sum(score[(kk, rk)] for kk, rk in zip(order, rs))
+    return order if now > was else ks
+
+
+def barred_otherwise(kbars, rbars, ks, rs):
+    """Whether a key holds the page's notes under other barlines than the page's: an edition
+    barred by its phrases (a bar of six quarters under a C) whose key was written out in bars of
+    its time, a long note then cut in two and tied. Told where more bars come out wrong than
+    right, the counts differ and the reading has three bars or more that hold more than their
+    time: every staff's pitches, in order from the first bar to the last with a pitch said again
+    taken once, are then all but the same in the key and the reading (0.85 by difflib's measure;
+    a staff's bars left unread are missing from one of them)."""
+    import difflib
+    def stream(bars, k):
+        out = []
+        for bar in bars:
+            for n in sorted(bar.get(k, [])):
+                if not out or out[-1] != n[1]:
+                    out.append(n[1])
+        return out
+    return all(difflib.SequenceMatcher(None, stream(kbars, kk), stream(rbars, rk), autojunk=False).ratio() >= 0.85
+               for kk, rk in zip(ks, rs))
+
+
+def without_tablature(kroot):
+    """The key without its parts written on six lines (a lute's or a guitar's tablature, which a
+    notation program's key gives as the notes the frets sound): the reader says when it left a
+    page's tablature out, and those staves are then not compared, as the page's notes are all
+    that was read. A part is one of them where its one staff is said to have six lines."""
+    for part in kroot.findall("part"):
+        lines = {e.text for e in part.iter("staff-lines")}
+        staves = {e.text for e in part.iter("staves")} - {"1"}
+        if lines == {"6"} and not staves:
+            kroot.remove(part)
+            for sp in kroot.iter("score-part"):
+                if sp.get("id") == part.get("id"):
+                    sp.set("left-out", "tablature")
+
+
 def score(style, notes=True):
     out, back = sub("out", style), sub("back", style)
     tally = marks_py.Tally()
@@ -269,6 +413,7 @@ def score(style, notes=True):
     tot = collections.Counter()
     per_kind = collections.defaultdict(collections.Counter)
     rows, wrong, why, miscounted = [], [], collections.Counter(), []
+    moves = []
     for i in ids():
         log = os.path.join(out, i + ".log")
         key = os.path.join(back, i + ".musicxml")
@@ -278,6 +423,8 @@ def score(style, notes=True):
         text = open(log, encoding="utf-8").read()
         try:
             kroot, kspans = load_xml(key), []
+            if "left out: the tablature" in text:
+                without_tablature(kroot)
             ks, kbars, knums = xml_bars(kroot, kspans)
             kmarks = marks_py.xml_marks(kroot, kspans, len(kbars))
         except Exception as e:
@@ -286,7 +433,11 @@ def score(style, notes=True):
         nsb = len(kbars) * len(ks)
         c = collections.Counter()
         line = next((l for l in text.splitlines() if l.startswith(("read", "refused"))), "crash")
-        if not line.startswith("read"):
+        if read_by(kroot):
+            # (told by the key's own word, before anything is compared)
+            c["unkeyed"] = nsb
+            status = f"not compared: its key was read from the page by {read_by(kroot)}"
+        elif not line.startswith("read"):
             c["refused"] = nsb
             w = re.sub(r"refused after [\d.]+m?s: ", "", line)
             w = re.sub(r"system \d+ \(page \d+\): ", "", w)
@@ -303,15 +454,36 @@ def score(style, notes=True):
             rroot, rspans = load_xml(os.path.join(out, i + ".musicxml")), []
             rs, rbars, rnums = xml_bars(rroot, rspans)
             fmn_staves = staves_of(os.path.join(out, i + ".fmn"))
+            absent = 0
+            if len(rs) < len(ks):
+                # staves of the key that are not on the page: a part with no note in it (a
+                # rehearsal piano left empty), or an instrument a choir's copy leaves out. The
+                # page's staves are compared with the key's they hold; a key's staff with notes
+                # that the reading has no staff for stays counted against it
+                on_page = staves_as_printed(kbars, rbars, ks, rs)
+                if len(on_page) == len(rs):
+                    gone = [kk for kk in ks if kk not in on_page]
+                    absent = sum(1 for kk in gone for b in kbars if b.get(kk))
+                    nsb -= sum(1 for kk in gone for b in kbars if not b.get(kk))
+                    moves.append(f"{i} key's staves not on the page left out: {len(gone)}")
+                    ks = on_page
             if len(rs) != len(ks):
                 c["misaligned"] = nsb
                 status = f"misaligned: {len(rs)} staves, key {len(ks)} staves"
                 tally.lost(i, kmarks, ks)
             else:
+                order = staves_as_printed(kbars, rbars, ks, rs)
+                if order != ks:
+                    moves.append(f"{i} key's staves compared in the page's order")
+                    ks = order
+                kbars, key_moved = key_as_printed(kroot, rroot, ks, kbars, rs, rbars)
+                for m in key_moved:
+                    moves.append(f"{i} {m}")
                 # the bars paired by what they hold: where the reader counts a bar more or fewer
                 # (a barline it does not see, or sees where there is none) only that bar is lost
                 pairs = align(kbars, rbars, ks, rs)
                 status = "read"
+                c["misaligned"] = absent
                 if len(rbars) != len(kbars):
                     status = f"read, miscounted: {len(rbars)} bars, key {len(kbars)}"
                 for kb, rb in pairs:
@@ -335,6 +507,14 @@ def score(style, notes=True):
                 tally.score(i, kmarks, marks_py.xml_marks(rroot, rspans, len(rbars)), ks, rs, pairs, fmn_staves,
                             rnums, unread,
                             lambda kb, rb, si: kbars[kb].get(ks[si], []) == rbars[rb].get(rs[si], []))
+                free = len(re.findall(r"(?m)^bar -?\d+ free", open(os.path.join(out, i + ".fmn"), encoding="utf-8").read()))
+                if (len(rbars) != len(kbars) and c["wrong"] > c["right"] and free >= 3
+                        and barred_otherwise(kbars, rbars, ks, rs)):
+                    # (its bars cannot be told right from wrong one by one: none is counted)
+                    wrong = [w for w in wrong if w[0] != i]
+                    miscounted = [m for m in miscounted if m[0] != i]
+                    c = collections.Counter(unkeyed=nsb)
+                    status = "not compared: its key is barred otherwise than the page"
         tot.update(c)
         tot["scores"] += 1
         tot["scores " + status.split(":")[0].split(",")[0]] += 1
@@ -343,7 +523,8 @@ def score(style, notes=True):
         if status == "read" and not c["wrong"] and not c["unread"]:
             tot["scores whole and right"] += 1
         per_kind[kinds[i]].update(c)
-        rows.append((i, kinds[i], status, c["right"], c["wrong"], c["unread"], c["refused"] + c["misaligned"] + c["miscounted"]))
+        rows.append((i, kinds[i], status, c["right"], c["wrong"], c["unread"],
+                     c["refused"] + c["misaligned"] + c["miscounted"] + c["unkeyed"]))
     tally.write(sub("marks", style), wrong=not KEPT)
     if not notes:
         tally.print()
@@ -357,7 +538,7 @@ def score(style, notes=True):
     with open(sub("miscounted", style) + ".tsv", "w", encoding="utf-8") as o:
         for r in miscounted:
             o.write("\t".join(str(x) for x in r) + "\n")
-    sb = tot["right"] + tot["wrong"] + tot["unread"] + tot["refused"] + tot["misaligned"] + tot["miscounted"]
+    sb = tot["right"] + tot["wrong"] + tot["unread"] + tot["refused"] + tot["misaligned"] + tot["miscounted"] + tot["unkeyed"]
     given = tot["right"] + tot["wrong"]
     print(f"scores: {tot['scores']} ({tot['scores read']} read, {tot['scores whole and right']} whole and right, "
           f"{tot['scores refused']} refused, {tot['scores misaligned']} misaligned)")
@@ -369,12 +550,16 @@ def score(style, notes=True):
         print(f"  refused    {tot['refused']:6}  {100 * tot['refused'] / sb:5.1f}%  (the whole score refused)")
         print(f"  miscounted {tot['miscounted']:6}  {100 * tot['miscounted'] / sb:5.1f}%  (a bar of the key the reading has no bar for; {tot['scores miscounted']} scores)")
         print(f"  misaligned {tot['misaligned']:6}  {100 * tot['misaligned'] / sb:5.1f}%  (staves counted otherwise)")
+        if tot["unkeyed"]:
+            print(f"  not keyed  {tot['unkeyed']:6}  {100 * tot['unkeyed'] / sb:5.1f}%  (the key is another reader's reading of the page; {tot['scores not compared']} scores)")
     if tot["extra"]:
         print(f"  and {tot['extra']} staves' bars the reading has that the key has not (bars it made of one)")
     if given:
         print(f"of the bars it gave as read: {100 * tot['right'] / given:.2f}% right ({tot['wrong']} wrong of {given})")
     for w, n in why.most_common(12):
         print(f"  refused {n:3}: {w}")
+    for m in moves:
+        print(f"  key compared {m}")
     tally.print()
 
 

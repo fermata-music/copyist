@@ -163,6 +163,8 @@ pub struct Page {
     /// The images drawn on the page, as the ink they leave: a program that prints its music
     /// font's glyphs as pictures (Musicnotes, Windows' Print to PDF) draws each glyph so.
     pub pictures: Vec<Picture>,
+    /// Whether its noteheads are a tune book's shapes, read as the usual heads.
+    pub shape_heads: bool,
 }
 
 /// An image as drawn: its box on the page and where it leaves ink.
@@ -219,6 +221,49 @@ impl Picture {
 }
 
 /// The pages of a PDF, read. An error when the file is not a PDF it can open.
+/// Every font of a PDF as the reader takes it, a line a glyph: the font's key, what part the
+/// reader gives the font (none: its glyphs are letters), the glyph's code, how often it is set,
+/// its outline's signature, and the font and byte `shapes.rs` knows that signature as. For a
+/// music font the reader does not know, or knows only in part.
+pub fn fonts_as_taken(bytes: &[u8]) -> Result<String, String> {
+    let pdf = hayro_syntax::Pdf::new(bytes.to_vec())
+        .map_err(|e| format!("not a PDF it can open ({e:?})"))?;
+    let cache = InterpreterCache::new();
+    let named = Rc::new(lilypond::glyphs(&pdf));
+    let mut devs = Vec::new();
+    for page in pdf.pages().iter() {
+        let (w, h) = page.render_dimensions();
+        let t = Affine::new(page.initial_transform(true).as_coeffs());
+        let mut ctx = Context::new(
+            t,
+            Rect::new(0.0, 0.0, w as f64, h as f64),
+            &cache,
+            pdf.xref(),
+            InterpreterSettings::default(),
+        );
+        let mut dev = Collect {
+            named: named.clone(),
+            ..Collect::default()
+        };
+        interpret_page(page, &mut ctx, &mut dev);
+        devs.push(dev);
+    }
+    let fonts = font_roles(devs.iter());
+    let mut seen: BTreeMap<(u128, u32, u64), usize> = BTreeMap::new();
+    for g in devs.iter().flat_map(|d| d.drawn.iter()) {
+        *seen.entry((g.font, g.code, g.sig)).or_default() += 1;
+    }
+    let mut out = String::new();
+    for ((font, code, sig), n) in seen {
+        out.push_str(&format!(
+            "font {font:x}\t{:?}\tcode {code}\t{n}\t0x{sig:016X}\t{:?}\n",
+            fonts.get(&font),
+            shapes::by_shape(sig)
+        ));
+    }
+    Ok(out)
+}
+
 pub fn read_pages(bytes: &[u8]) -> Result<Vec<Page>, String> {
     let pdf = hayro_syntax::Pdf::new(bytes.to_vec())
         .map_err(|e| format!("not a PDF it can open ({e:?})"))?;
@@ -325,7 +370,7 @@ fn signature(path: &BezPath) -> u64 {
 /// noteheads of a known shape (its codes renumbered, with no Unicode), a font whose codes name
 /// other bytes than its outlines are (the Unicode of another font's encoding), and, beside such
 /// a font, a companion most of whose glyphs are known.
-fn shape_roles(by_font: &HashMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
+fn shape_roles(by_font: &BTreeMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
     let mut companions = Vec::new();
     for (&key, gs) in by_font {
         if key == TYPE3 {
@@ -333,12 +378,20 @@ fn shape_roles(by_font: &HashMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
         }
         let coded = out.get(&key).copied();
         let (mut heads, mut known, mut differ) = (0, 0, 0);
+        let mut capella = 0;
         for g in gs {
             let Some((role, byte)) = shapes::by_shape(g.sig) else {
                 continue;
             };
+            // (capella's outlines are known only in part: a font whose codes say its bytes
+            // keeps them)
+            if coded.is_some() && role == Role::Main(Family::Capella) {
+                continue;
+            }
             known += 1;
-            if matches!(role, Role::Main(_)) && legacy::is_head(byte) {
+            if role == Role::Main(Family::Capella) {
+                capella += usize::from(legacy::is_capella_head(byte));
+            } else if matches!(role, Role::Main(_)) && legacy::is_head(byte) {
                 heads += 1;
             }
             if let Some((_, d)) = coded {
@@ -349,11 +402,15 @@ fn shape_roles(by_font: &HashMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
             }
         }
         let by_shape = match coded {
-            None => heads >= 8 && known * 2 > gs.len(),
+            None => heads.max(capella) >= 8 && known * 2 > gs.len(),
             Some(_) => known >= 8 && differ * 10 > known,
         };
         if by_shape {
-            out.insert(key, (Role::Main(Family::Either), Decoding::Shape));
+            let family = match capella > heads {
+                true => Family::Capella,
+                false => Family::Either,
+            };
+            out.insert(key, (Role::Main(family), Decoding::Shape));
         } else if coded.is_none() && known >= 3 && known * 2 > gs.len() {
             companions.push(key);
         }
@@ -384,7 +441,8 @@ type Fonts = HashMap<u128, (Role, Decoding)>;
 /// The legacy music fonts among the fonts drawn with (`legacy.rs`): by name, or, for a font with
 /// no name to go by, by what it sets.
 fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
-    let mut by_font: HashMap<u128, Vec<&Drawn>> = HashMap::new();
+    // (in the order of their keys: a PDF read twice is read the same)
+    let mut by_font: BTreeMap<u128, Vec<&Drawn>> = BTreeMap::new();
     let mut names: HashMap<u128, &str> = HashMap::new();
     for d in devs {
         for g in d.drawn.iter().filter(|g| g.named.is_none()) {
@@ -424,20 +482,33 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
             })
             .count()
     };
-    let heads = |gs: &[&Drawn], d: Decoding| heads_of(gs, d, legacy::is_head);
     // the music fonts first: their decoding is the companions' too
     let mut doc_decoding = None;
+    let mut doc_heads = 0;
+    let mut doc_family = Family::Either;
     let mut doc_capella = false;
     for (&key, gs) in &by_font {
         if key == TYPE3 || out.contains_key(&key) {
             continue;
         }
         let named = names.get(&key).and_then(|n| legacy::role_by_name(n));
+        // (a font whose name says it has a layout of its own has its noteheads at its bytes)
+        let its_head: fn(u8) -> bool = match named {
+            Some(Role::Main(Family::NoteWorthy)) => legacy::is_noteworthy_head,
+            Some(Role::Main(Family::Encore)) => legacy::is_encore_head,
+            _ => legacy::is_head,
+        };
         let (mut best, mut n) = legacy::DECODINGS
             .iter()
-            .map(|&d| (d, heads(gs, d)))
+            .map(|&d| (d, heads_of(gs, d, its_head)))
             .max_by_key(|&(_, n)| n)
             .unwrap();
+        // (Encore's font where its codes are its bytes: the Unicode a PDF writer then gives
+        // its glyphs is of another encoding, and names a stem's piece a notehead)
+        let coded = heads_of(gs, Decoding::Code, its_head);
+        if named == Some(Role::Main(Family::Encore)) && coded >= 8 {
+            (best, n) = (Decoding::Code, coded);
+        }
         // a font with no name that sets more of the capella layout's noteheads than of Sonata's
         let capella = legacy::DECODINGS
             .iter()
@@ -469,7 +540,13 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
         if let Some(f) = family {
             if n > 0 {
                 out.insert(key, (Role::Main(f), best));
-                doc_decoding = Some(best);
+                // (the document's decoding and family are those of the font that sets the most
+                // noteheads: its companions are read as that font's)
+                if n > doc_heads {
+                    doc_heads = n;
+                    doc_decoding = Some(best);
+                    doc_family = f;
+                }
                 doc_capella |= f == Family::Capella;
             }
         }
@@ -518,7 +595,31 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
                     Role::Companion
                 })
             }
-            None => None,
+            // no name, and plain codes: a second copy of the music font with a few glyphs and
+            // no noteheads (its clefs, where a printer driver sets a font's other size apart),
+            // where every glyph it sets is known by its outline as a music font's of that code.
+            // A text font's `&` is no clef's outline
+            None => {
+                let known = |g: &&Drawn| {
+                    let uni = g.chars.first().map_or(0, |&c| c as u32);
+                    matches!(
+                        shapes::by_shape(g.sig),
+                        Some((Role::Main(_), b)) if d.byte(g.code, uni) == Some(b)
+                    )
+                };
+                // or it sets nothing but that font's clefs, a tall one among them (an older
+                // version of the font, whose outlines are in no table: no text font sets only
+                // `&`, `?`, `B` and `V`, and its `&` is no taller than its letters)
+                let clef = |g: &&Drawn| {
+                    let uni = g.chars.first().map_or(0, |&c| c as u32);
+                    d.byte(g.code, uni)
+                        .and_then(|b| legacy::main_glyph(doc_family, b, g.high > 0.4))
+                        .is_some_and(|sym| smufl::clef(sym.code).is_some())
+                };
+                let clefs = gs.iter().all(clef) && gs.iter().any(|g| g.high > 1.2);
+                (!gs.is_empty() && (gs.iter().all(known) || clefs))
+                    .then_some(Role::Main(doc_family))
+            }
         };
         if let Some(r) = role {
             out.insert(key, (r, d));
@@ -661,6 +762,134 @@ fn level_fill(pts: &[(f64, f64)]) -> Option<HLine> {
     })
 }
 
+/// A line drawn as a bundle of hairlines, each beside the last: a printer driver that knows no
+/// line widths (Windows' PostScript drivers, as Finale and NoteWorthy print through them) draws a
+/// staff's line as eight strokes 0.06 wide, 0.06 apart. Lines of one length at one place that
+/// touch, or all but, are one line as wide as the bundle. `(from, to, at, width)` each.
+fn bundles(lines: Vec<(f64, f64, f64, f64)>) -> Vec<(f64, f64, f64, f64)> {
+    let q = |v: f64| (v * 20.0).round() as i64;
+    // (each with its place in the order drawn: a bundle stands where its first stroke did, and
+    // every other line where it was)
+    let mut by_place: Vec<(usize, (f64, f64, f64, f64))> = lines.into_iter().enumerate().collect();
+    by_place.sort_by(|(_, a), (_, b)| {
+        (q(a.0), q(a.1))
+            .cmp(&(q(b.0), q(b.1)))
+            .then(a.2.total_cmp(&b.2))
+    });
+    // (a bundle so far: where it was drawn, its ends, its first and last strokes' places, a
+    // stroke's width)
+    let mut out: Vec<(usize, f64, f64, f64, f64, f64)> = Vec::new();
+    for (k, (from, to, at, w)) in by_place {
+        match out.last_mut() {
+            Some(b)
+                if (b.1 - from).abs() < 0.05
+                    && (b.2 - to).abs() < 0.05
+                    && (at - b.4).abs() <= b.5.max(w) + 0.02 =>
+            {
+                b.0 = b.0.min(k);
+                b.4 = at;
+                b.5 = b.5.max(w);
+            }
+            _ => out.push((k, from, to, at, at, w)),
+        }
+    }
+    out.sort_by_key(|b| b.0);
+    out.into_iter()
+        .map(|(_, from, to, first, last, w)| (from, to, (first + last) / 2.0, last - first + w))
+        .collect()
+}
+
+/// A slanted line as stroked: its ends (the left first) and its width.
+type Slant = (f64, f64, f64, f64, f64);
+
+/// A filled shape of straight edges, as its outline's points.
+type Outline = Vec<(f64, f64)>;
+
+/// The level lines with each bundle of hairlines made one line, the slanted lines, and the
+/// beams among them: where a driver draws a line as a bundle of strokes it draws a beam so too,
+/// level or slanted, and a bundle over 1.2 thick is no line but a filled bar (as a level box
+/// filled is a line up to 1.2 deep: `level_fill`). Those are given as shapes, as a beam filled
+/// is, and are not among the lines. A line stroked thick in one piece stays the line it was.
+fn bundled_beams(
+    hlines: Vec<HLine>,
+    diagonals: Vec<Slant>,
+) -> (Vec<HLine>, Vec<Slant>, Vec<Outline>) {
+    let mut beams = Vec::new();
+    let bundled = bundled_h(hlines.clone());
+    let level: Vec<HLine> = bundled
+        .into_iter()
+        .filter(|l| {
+            let bar = l.w > 1.2 && !hlines.contains(l);
+            if bar {
+                let (y0, y1) = (l.y - l.w / 2.0, l.y + l.w / 2.0);
+                beams.push(vec![(l.x0, y0), (l.x1, y0), (l.x1, y1), (l.x0, y1)]);
+            }
+            !bar
+        })
+        .collect();
+    // slanted strokes of one length and one slant, each just under the last
+    let q = |v: f64| (v * 20.0).round() as i64;
+    let mut order: Vec<usize> = (0..diagonals.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (diagonals[a], diagonals[b]);
+        (q(a.0), q(a.2), q(a.3 - a.1))
+            .cmp(&(q(b.0), q(b.2), q(b.3 - b.1)))
+            .then(a.1.total_cmp(&b.1))
+    });
+    let mut taken = vec![false; diagonals.len()];
+    let mut k = 0;
+    while k < order.len() {
+        let first = diagonals[order[k]];
+        let mut n = k + 1;
+        while n < order.len() {
+            let (last, d) = (diagonals[order[n - 1]], diagonals[order[n]]);
+            let same = (d.0 - first.0).abs() < 0.05
+                && (d.2 - first.2).abs() < 0.05
+                && ((d.3 - d.1) - (first.3 - first.1)).abs() < 0.05
+                && (d.1 - last.1).abs() <= last.4.max(d.4) + 0.02;
+            if !same {
+                break;
+            }
+            n += 1;
+        }
+        let last = diagonals[order[n - 1]];
+        if n - k >= 3 && last.1 - first.1 + first.4 > 1.2 {
+            let h = first.4 / 2.0;
+            beams.push(vec![
+                (first.0, first.1 - h),
+                (first.2, first.3 - h),
+                (last.2, last.3 + h),
+                (last.0, last.1 + h),
+            ]);
+            for &i in &order[k..n] {
+                taken[i] = true;
+            }
+        }
+        k = n;
+    }
+    let slanted = diagonals
+        .into_iter()
+        .zip(taken)
+        .filter(|(_, t)| !t)
+        .map(|(d, _)| d)
+        .collect();
+    (level, slanted, beams)
+}
+
+fn bundled_h(lines: Vec<HLine>) -> Vec<HLine> {
+    bundles(lines.iter().map(|l| (l.x0, l.x1, l.y, l.w)).collect())
+        .into_iter()
+        .map(|(x0, x1, y, w)| HLine { x0, x1, y, w })
+        .collect()
+}
+
+fn bundled_v(lines: Vec<VLine>) -> Vec<VLine> {
+    bundles(lines.iter().map(|l| (l.y0, l.y1, l.x, l.w)).collect())
+        .into_iter()
+        .map(|(y0, y1, x, w)| VLine { x, y0, y1, w })
+        .collect()
+}
+
 /// The stroked lines without those that only outline a filled upright line (a stem filled and
 /// then stroked with a hairline is one stem, as wide as its fill), and the filled ones.
 fn with_upright_fills(stroked: Vec<VLine>, fills: Vec<VLine>) -> Vec<VLine> {
@@ -759,6 +988,8 @@ impl Collect {
     /// Every glyph drawn, as a music glyph or as letters, by its font.
     fn sort_glyphs(&mut self, fonts: &Fonts) {
         let mut dots: Vec<Glyph> = Vec::new();
+        // (the pieces of Encore's staves, an em each: a staff's line is its pieces end to end)
+        let mut encore_staff: Vec<HLine> = Vec::new();
         let lily = self.drawn.iter().any(|g| g.named.is_some());
         let lily_heads = if lily { self.named_head_size() } else { 0.0 };
         for g in std::mem::take(&mut self.drawn) {
@@ -822,6 +1053,41 @@ impl Collect {
             let Some((role, byte)) = named else {
                 continue;
             };
+            // Encore sets the staff, the barlines and the stems as glyphs: lines here
+            if let (Role::Main(Family::Encore), Some(line)) = (role, legacy::encore_line(byte)) {
+                let (x, y, em) = (g.x0, g.y, g.size);
+                // (as wide as the font draws them: a barline 0.025 em, a stem 0.018)
+                let upright = |x: f64, y0: f64, y1: f64, w: f64| VLine { x, y0, y1, w };
+                match line {
+                    legacy::EncoreLine::Staff => encore_staff.extend((0..5).map(|k| HLine {
+                        x0: x,
+                        x1: x + 1.011 * em,
+                        y: y - 0.25 * em * k as f64,
+                        w: 0.018 * em,
+                    })),
+                    legacy::EncoreLine::Ledger => self.hlines.push(HLine {
+                        x0: x,
+                        x1: x + 0.5 * em,
+                        y,
+                        w: 0.018 * em,
+                    }),
+                    legacy::EncoreLine::Bar => {
+                        let at = g.x1_ink - 0.0125 * em;
+                        // (its ink reaches half a line's width past the staff's outer lines)
+                        self.vlines
+                            .push(upright(at, y - 1.009 * em, y + 0.009 * em, 0.025 * em));
+                    }
+                    legacy::EncoreLine::StemUp => {
+                        let at = g.x1_ink - 0.009 * em;
+                        self.vlines.push(upright(at, y - 0.259 * em, y, 0.018 * em));
+                    }
+                    legacy::EncoreLine::StemDown => {
+                        let at = g.x1_ink - 0.009 * em;
+                        self.vlines.push(upright(at, y, y + 0.259 * em, 0.018 * em));
+                    }
+                }
+                continue;
+            }
             let tall = g.high > 0.4;
             let sym = match role {
                 Role::MScore(f, _) => mscore::glyph(f, c as u32),
@@ -862,6 +1128,21 @@ impl Collect {
                 self.glyphs.push(glyph);
             }
         }
+        encore_staff.sort_by(|a, b| {
+            ((a.y * 20.0).round() as i64)
+                .cmp(&((b.y * 20.0).round() as i64))
+                .then(a.x0.total_cmp(&b.x0))
+        });
+        let mut joined: Vec<HLine> = Vec::new();
+        for l in encore_staff {
+            match joined.last_mut() {
+                Some(p) if (p.y - l.y).abs() < 0.05 && l.x0 <= p.x1 + 0.5 * l.w => {
+                    p.x1 = p.x1.max(l.x1)
+                }
+                _ => joined.push(l),
+            }
+        }
+        self.hlines.extend(joined);
         // a dot is an augmentation dot just right of a notehead, a rest or another such dot, at
         // its height or half a space off it; else a staccato dot
         dots.sort_by(|a, b| a.x0.total_cmp(&b.x0));
@@ -905,6 +1186,7 @@ impl Collect {
         if !self.eights.is_empty() {
             self.clefs_with_8(true);
         }
+        self.clefs_with_a_digit_8();
     }
 
     /// LilyPond sets a metronome mark's note with the staff's own notehead (and a stem, a flag
@@ -959,6 +1241,45 @@ impl Collect {
             .map_or(0.0, |(s, _)| s as f64 / 4.0)
     }
 
+    /// A music font's own small 8, centred under or over a clef: the clef an octave off, as
+    /// capella sets a tenor's (its 8 is the digit it sets a tuplet's number with). The clef is
+    /// made the one SMuFL has for it and the digit taken away. A time signature's 8 stands
+    /// after the clef, not under it.
+    fn clefs_with_a_digit_8(&mut self) {
+        const EIGHTS: [u32; 3] = [0xE888, 0xE088, 0xED18];
+        let mut taken = Vec::new();
+        for d in 0..self.glyphs.len() {
+            let eight = self.glyphs[d];
+            if !EIGHTS.contains(&eight.code) {
+                continue;
+            }
+            // (an 8 between a clef and the next staff's stands under the one and over the
+            // other: it is the nearer one's)
+            let nearest = (0..self.glyphs.len())
+                .filter(|&k| {
+                    let g = self.glyphs[k];
+                    let sp = g.size / 4.0;
+                    smufl::clef(g.code).is_some()
+                        && eight.x1 - eight.x0 < g.x1 - g.x0
+                        && ((eight.x0 + eight.x1) / 2.0 - (g.x0 + g.x1) / 2.0).abs() < 0.8 * sp
+                        && lilypond::clef_with_8(g.code, (eight.y - g.y) / sp).is_some()
+                })
+                .min_by(|&a, &b| {
+                    let off = |k: usize| (self.glyphs[k].y - eight.y).abs();
+                    off(a).total_cmp(&off(b))
+                });
+            if let Some(k) = nearest {
+                let g = self.glyphs[k];
+                let below = (eight.y - g.y) / (g.size / 4.0);
+                self.glyphs[k].code = lilypond::clef_with_8(g.code, below).unwrap_or(g.code);
+                taken.push(d);
+            }
+        }
+        for d in taken.into_iter().rev() {
+            self.glyphs.remove(d);
+        }
+    }
+
     /// LilyPond sets the 8 of a clef an octave off (a tenor's treble clef) as a letter of the
     /// text font, centred under or over the clef: the clef is made the one SMuFL has for it and
     /// the letter taken away. Sibelius sets it in its Opus Special font, at the clef's size
@@ -1006,7 +1327,19 @@ impl Collect {
             .retain(|d| on(d.0, d.2, d.1.min(d.3), d.1.max(d.3)));
     }
 
-    fn into_page(self, width: f64) -> Page {
+    fn into_page(mut self, width: f64) -> Page {
+        // a clef, a key's or a time's sign set twice at one place (capella sets a small staff's so)
+        // is one sign. A notehead set twice is two voices' on one note
+        let mut seen: BTreeSet<(u32, i64, i64, i64)> = BTreeSet::new();
+        let at = |v: f64| (v * 20.0).round() as i64;
+        self.glyphs.retain(|g| {
+            let sign = smufl::accidental(g.code).is_some()
+                || smufl::clef(g.code).is_some()
+                || smufl::is_time(g.code);
+            !sign || seen.insert((g.code, at(g.x0), at(g.y), at(g.size)))
+        });
+        let stems = with_upright_fills(self.vlines.clone(), self.vfills.clone());
+        let shape_heads = shape_heads_as_plain(&mut self.glyphs, &stems);
         let mut counts: HashMap<i64, usize> = HashMap::new();
         for g in self.glyphs.iter().filter(|g| smufl::head(g.code).is_some()) {
             *counts.entry(g.size.round() as i64).or_default() += 1;
@@ -1018,7 +1351,7 @@ impl Collect {
             .unwrap_or(0.0);
         // some programs draw a line twice (stroke and outline): once is enough
         let r = |v: f64| (v * 10.0).round() as i64;
-        let all_vlines = with_upright_fills(self.vlines, self.vfills);
+        let all_vlines = bundled_v(with_upright_fills(self.vlines, self.vfills));
         let vset: BTreeSet<(i64, i64, i64, i64)> = all_vlines
             .iter()
             .map(|v| (r(v.x), r(v.y0), r(v.y1), r(v.w)))
@@ -1046,22 +1379,69 @@ impl Collect {
         }
         // (lengths in points, for a page whose noteheads are their usual size: scaled with them)
         let frames = frames_of(&vlines, if size > 0.0 { size / 20.0 } else { 1.0 });
+        let (hlines, diagonals, beams) = bundled_beams(self.hlines, self.diagonals);
+        self.polys.extend(beams);
+        // a filled shape as thin as a stem and as tall is a stem drawn as an outline (it is among
+        // the upright lines too), and no beam on the stem it is
+        if size > 0.0 {
+            let sp = size / 4.0;
+            self.polys.retain(|p| !upright_sliver(p, sp));
+        }
         Page {
             frames,
             width,
             glyphs: self.glyphs,
             letters: self.letters,
-            hlines: self.hlines,
+            hlines,
             vlines,
             polys: self.polys,
             curves: self.curves,
-            diagonals: self.diagonals,
+            diagonals,
             dashed: self.dashed,
             kerned: None,
             size,
             pictures: self.pictures,
+            shape_heads,
         }
     }
+}
+
+/// Shape-note heads (a tune book's: a triangle, a round, a square and a diamond head for fa, sol,
+/// la and mi, or seven shapes) made the usual heads: a shape tells a singer the note's syllable,
+/// which its place on the staff tells too, and its length is told as a usual head's is. A filled
+/// one is a black head; an open one a half note's with a stem at its side, and a whole note's
+/// with none. Whether any was.
+fn shape_heads_as_plain(glyphs: &mut [Glyph], stems: &[VLine]) -> bool {
+    let mut any = false;
+    for g in glyphs
+        .iter_mut()
+        .filter(|g| (0xE1B0..=0xE1BF).contains(&g.code))
+    {
+        any = true;
+        let w = g.x1 - g.x0;
+        let stemmed = stems.iter().any(|v| {
+            ((v.x - g.x0).abs() < 0.2 * w || (v.x - g.x1).abs() < 0.2 * w)
+                && v.y0 <= g.y + 0.5 * w
+                && v.y1 >= g.y - 0.5 * w
+                && v.y1 - v.y0 > 1.5 * w
+        });
+        g.code = match (g.code % 2 == 1, stemmed) {
+            (true, _) => 0xE0A4,
+            (false, true) => 0xE0A3,
+            (false, false) => 0xE0A2,
+        };
+    }
+    any
+}
+
+/// Whether a filled shape is an upright sliver: at most 0.15 of a space wide and two spaces tall
+/// or more.
+fn upright_sliver(p: &[(f64, f64)], sp: f64) -> bool {
+    let span = |k: usize| {
+        let v = p.iter().map(|q| if k == 0 { q.0 } else { q.1 });
+        v.clone().fold(f64::MIN, f64::max) - v.fold(f64::MAX, f64::min)
+    };
+    !p.is_empty() && span(0) <= 0.15 * sp && span(1) >= 2.0 * sp
 }
 
 /// Guitar chord frames: four or more thin upright lines of one length, side by side at an even
@@ -1398,6 +1778,13 @@ impl<'a> Device<'a> for Collect {
     fn pop_transparency_group(&mut self) {}
 }
 
+/// How far a staff's gaps may differ and its lines still be evenly set: a tenth of a gap, and
+/// 0.35 for a small staff's (a rehearsal piano's under a choir, its lines three apart), whose
+/// heights are known to a tenth each.
+fn even(gap: f64) -> f64 {
+    (0.1 * gap).max(0.35)
+}
+
 /// Whether five rows of long lines start and end together, as a staff's lines do: the lines
 /// drawn after held syllables under a voice's staff, one a verse and evenly set, are long too,
 /// but each ends where its syllable does (and with the staff's top line under them made five).
@@ -1466,6 +1853,16 @@ impl Page {
 
     /// Five-line staves, top to bottom.
     pub fn staves(&self) -> Vec<Staff> {
+        self.staves_and_tablatures().0
+    }
+
+    /// The staves of six lines (a lute's or a guitar's tablature: its lines are strings, and
+    /// what stands on them frets, not notes), each its top and bottom line, top to bottom.
+    pub fn tablatures(&self) -> Vec<(f64, f64)> {
+        self.staves_and_tablatures().1
+    }
+
+    fn staves_and_tablatures(&self) -> (Vec<Staff>, Vec<(f64, f64)>) {
         let mut rows: Vec<(f64, Vec<(f64, f64)>)> = Vec::new();
         let mut long: Vec<&HLine> = self
             .hlines
@@ -1481,14 +1878,82 @@ impl Page {
                 _ => rows.push((y, vec![(l.x0, l.x1)])),
             }
         }
+        // the staves across the page first, from its long rows alone: a short staff set beside
+        // one (an incipit, the source's clef and first notes before the first system) has its
+        // lines at heights of their own, between the staff's, and with them in the rows no five
+        // are evenly spaced. Then the rest as they come (a short last system), but none that
+        // stands at the height of a staff already found: that is the short staff beside it
+        let extent = |xs: &[(f64, f64)]| {
+            xs.iter().map(|x| x.1).fold(f64::MIN, f64::max)
+                - xs.iter().map(|x| x.0).fold(f64::MAX, f64::min)
+        };
+        let longest = rows.iter().map(|r| extent(&r.1)).fold(0.0, f64::max);
+        let (long_rows, short_rows): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|r| extent(&r.1) >= 0.5 * longest);
+        let (mut out, mut tabs) = self.staves_of_rows(&long_rows);
+        let mut left_over = Vec::new();
+        let mut used = vec![false; long_rows.len()];
+        // (the long rows no staff took go on with the short ones)
+        for (k, r) in long_rows.iter().enumerate() {
+            used[k] = out.iter().any(|st| st.lines.contains(&r.0))
+                || tabs.iter().any(|t| t.0 <= r.0 && r.0 <= t.1);
+        }
+        left_over.extend(
+            long_rows
+                .iter()
+                .zip(&used)
+                .filter(|(_, u)| !**u)
+                .map(|(r, _)| r.clone()),
+        );
+        left_over.extend(short_rows);
+        left_over.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (more, more_tabs) = self.staves_of_rows(&left_over);
+        let beside = |top: f64, bottom: f64| {
+            out.iter()
+                .map(|o: &Staff| (o.top(), o.bottom()))
+                .chain(tabs.iter().cloned())
+                .any(|o| top <= o.1 && o.0 <= bottom)
+        };
+        let more: Vec<Staff> = more
+            .into_iter()
+            .filter(|st| !beside(st.top(), st.bottom()))
+            .collect();
+        let more_tabs: Vec<(f64, f64)> = more_tabs
+            .into_iter()
+            .filter(|t| !beside(t.0, t.1))
+            .collect();
+        out.extend(more);
+        tabs.extend(more_tabs);
+        out.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        tabs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (out, tabs)
+    }
+
+    /// The five-line staves among rows of long lines (each a height and its pieces' ends), and
+    /// the six-line ones (tablature), which are no staves of notes.
+    #[allow(clippy::type_complexity)]
+    fn staves_of_rows(&self, rows: &[(f64, Vec<(f64, f64)>)]) -> (Vec<Staff>, Vec<(f64, f64)>) {
         let mut out = Vec::new();
+        let mut tabs = Vec::new();
         let mut i = 0;
         while i + 5 <= rows.len() {
             let run = &rows[i..i + 5];
+            // six lines evenly set, ending together: a tablature
+            if let Some(six) = rows.get(i..i + 6) {
+                let gaps: Vec<f64> = (0..5).map(|j| six[j + 1].0 - six[j].0).collect();
+                let lo = gaps.iter().cloned().fold(f64::MAX, f64::min);
+                let hi = gaps.iter().cloned().fold(f64::MIN, f64::max);
+                if lo > 0.0 && lo < 0.03 * self.width && hi - lo < even(lo) && same_ends(six, lo) {
+                    tabs.push((six[0].0, six[5].0));
+                    i += 6;
+                    continue;
+                }
+            }
             let gaps: Vec<f64> = (0..4).map(|j| run[j + 1].0 - run[j].0).collect();
             let lo = gaps.iter().cloned().fold(f64::MAX, f64::min);
             let hi = gaps.iter().cloned().fold(f64::MIN, f64::max);
-            if lo > 0.0 && lo < 0.03 * self.width && hi - lo < 0.1 * lo && same_ends(run, lo) {
+            if lo > 0.0 && lo < 0.03 * self.width && hi - lo < even(lo) && same_ends(run, lo) {
                 let xs = run.iter().flat_map(|(_, xs)| xs.iter());
                 let left = xs.clone().map(|x| x.0).fold(f64::MAX, f64::min);
                 let right = xs.map(|x| x.1).fold(f64::MIN, f64::max);
@@ -1521,7 +1986,7 @@ impl Page {
                 i += 1;
             }
         }
-        out
+        (out, tabs)
     }
 }
 
@@ -1552,6 +2017,48 @@ mod tests {
         assert_eq!((c.ya, c.yb), (20.0, 20.0));
         assert!(!c.over());
         assert!(c.level(1.0));
+    }
+
+    #[test]
+    fn a_small_staff_s_lines_known_to_a_tenth_are_a_staff() {
+        // a rehearsal piano's staff: its lines 3.12, 3.24, 3.0 and 3.24 apart as drawn
+        let ys = [330.96, 334.08, 337.32, 340.32, 343.56];
+        let pg = Page {
+            width: 595.0,
+            hlines: ys
+                .iter()
+                .map(|&y| HLine {
+                    x0: 88.6,
+                    x1: 552.6,
+                    y,
+                    w: 0.24,
+                })
+                .collect(),
+            ..Page::default()
+        };
+        assert_eq!(pg.staves().len(), 1);
+    }
+
+    #[test]
+    fn six_lines_evenly_set_are_a_tablature_and_no_staff() {
+        // a staff of five lines, and under it a lute's six strings
+        let line = |y: f64| HLine {
+            x0: 70.0,
+            x1: 500.0,
+            y,
+            w: 0.5,
+        };
+        let mut hlines: Vec<HLine> = (0..5).map(|k| line(100.0 + 6.0 * k as f64)).collect();
+        hlines.extend((0..6).map(|k| line(200.0 + 7.0 * k as f64)));
+        let pg = Page {
+            width: 600.0,
+            hlines,
+            ..Page::default()
+        };
+        let staves = pg.staves();
+        assert_eq!(staves.len(), 1);
+        assert_eq!(staves[0].top(), 100.0);
+        assert_eq!(pg.tablatures(), vec![(200.0, 235.0)]);
     }
 
     #[test]
@@ -1765,6 +2272,115 @@ mod tests {
     }
 
     #[test]
+    fn a_thick_bundle_of_strokes_is_a_beam_level_or_slanted() {
+        // a level beam as eight strokes 0.24 wide and 0.24 apart; a slanted one; a staff's line
+        // (two strokes) stays a line; a line stroked 1.9 wide in one piece stays a line
+        let h = |x0: f64, x1: f64, y: f64, w: f64| HLine { x0, x1, y, w };
+        let mut hlines: Vec<HLine> = (0..8)
+            .map(|k| h(190.1, 208.8, 243.6 + 0.24 * k as f64, 0.24))
+            .collect();
+        hlines.extend([h(44.9, 567.2, 292.16, 0.24), h(44.9, 567.2, 292.40, 0.24)]);
+        hlines.push(h(300.0, 340.0, 500.0, 1.9));
+        let slants: Vec<Slant> = (0..8)
+            .map(|k| {
+                (
+                    194.0,
+                    76.9 + 0.24 * k as f64,
+                    212.7,
+                    75.0 + 0.24 * k as f64,
+                    0.24,
+                )
+            })
+            .chain([(400.0, 90.0, 430.0, 80.0, 0.5)])
+            .collect();
+        let (level, slanted, beams) = bundled_beams(hlines, slants);
+        assert_eq!(level.len(), 2);
+        assert!(level.iter().any(|l| (l.w - 0.48).abs() < 1e-9));
+        assert!(level.iter().any(|l| l.w == 1.9));
+        assert_eq!(slanted, vec![(400.0, 90.0, 430.0, 80.0, 0.5)]);
+        assert_eq!(beams.len(), 2);
+        assert!(beams.iter().all(|b| b.len() == 4));
+    }
+
+    #[test]
+    fn a_stem_drawn_as_an_outline_is_no_beam() {
+        // a stem 0.5 wide and 14.4 tall where a space is 4.3; a beam's end is wider than tall
+        let stem = [
+            (313.2, 120.6),
+            (313.7, 120.6),
+            (313.7, 135.0),
+            (313.2, 135.0),
+        ];
+        let beam = [
+            (300.0, 120.0),
+            (320.0, 118.0),
+            (320.0, 120.2),
+            (300.0, 122.2),
+        ];
+        assert!(upright_sliver(&stem, 4.3));
+        assert!(!upright_sliver(&beam, 4.3));
+        assert!(!upright_sliver(&[], 4.3));
+    }
+
+    #[test]
+    fn shape_note_heads_are_the_usual_heads() {
+        let g = |code: u32, x0: f64| Glyph {
+            code,
+            x0,
+            x1: x0 + 6.0,
+            y: 100.0,
+            size: 20.0,
+        };
+        // a filled triangle, an open square with a stem at its right, an open round with none,
+        // and a usual black head
+        let mut glyphs = vec![
+            g(0xE1B5, 10.0),
+            g(0xE1B2, 30.0),
+            g(0xE1B0, 50.0),
+            g(0xE0A4, 70.0),
+        ];
+        let stems = [VLine {
+            x: 35.8,
+            y0: 80.0,
+            y1: 100.0,
+            w: 0.5,
+        }];
+        assert!(shape_heads_as_plain(&mut glyphs, &stems));
+        let codes: Vec<u32> = glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE0A4, 0xE0A3, 0xE0A2, 0xE0A4]);
+        assert!(!shape_heads_as_plain(&mut glyphs, &stems));
+    }
+
+    #[test]
+    fn a_line_drawn_as_a_bundle_of_hairlines_is_one_line() {
+        // a staff's line as a PostScript driver prints it: eight strokes 0.06 wide, 0.06 apart;
+        // the staff's next line 4.7 under it is another; a short line at the same height is not
+        // of the bundle
+        let h = |x0: f64, x1: f64, y: f64| HLine { x0, x1, y, w: 0.06 };
+        let mut lines: Vec<HLine> = (0..8)
+            .map(|k| h(45.1, 546.8, 456.0 + 0.06 * k as f64))
+            .collect();
+        lines.extend((0..8).map(|k| h(45.1, 546.8, 461.1 + 0.06 * k as f64)));
+        lines.push(h(100.0, 110.0, 456.2));
+        let got = bundled_h(lines);
+        assert_eq!(got.len(), 3);
+        let top = got.iter().find(|l| l.x1 > 500.0 && l.y < 458.0).unwrap();
+        assert!((top.y - 456.21).abs() < 1e-9 && (top.w - 0.48).abs() < 1e-9);
+        // two lines of all but one length, far apart, are two (stems of two chords alike)
+        let v = |x: f64, y0: f64| VLine {
+            x,
+            y0,
+            y1: 40.0,
+            w: 0.5,
+        };
+        assert_eq!(bundled_v(vec![v(300.0, 10.02), v(100.0, 10.03)]).len(), 2);
+        // lines apart stay apart, and a line alone is as it was
+        let apart = vec![h(0.0, 100.0, 10.0), h(0.0, 100.0, 14.0)];
+        assert_eq!(bundled_h(apart.clone()).len(), 2);
+        assert_eq!(bundled_h(vec![apart[0]]), vec![apart[0]]);
+    }
+
+    #[test]
     fn a_staff_line_filled_as_a_thin_box_is_a_line() {
         // a MuseScore 3 export (Qt's PDF writer): each of a staff's lines a box 0.41 deep, filled
         let mut dev = Collect::default();
@@ -1915,6 +2531,52 @@ mod tests {
         let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
         assert_eq!(codes, vec![0xE052, 0xE050]);
         assert_eq!(dev.letters.len(), 1);
+    }
+
+    #[test]
+    fn a_music_font_s_digit_8_under_a_clef_is_the_clef_s() {
+        // capella: a treble clef on the line at 189.4 (a space is 4.2) and its font's small 8
+        // centred under it; a clef with none; an 8 of a time signature after a clef, not under
+        let mut dev = Collect::default();
+        let g = |code: u32, x0: f64, x1: f64, y: f64| Glyph {
+            code,
+            x0,
+            x1,
+            y,
+            size: 16.8,
+        };
+        dev.glyphs.extend([
+            g(0xE050, 96.2, 106.6, 189.4),
+            g(0xE888, 98.3, 103.9, 202.4),
+            g(0xE050, 96.2, 106.6, 97.1),
+            g(0xE050, 96.2, 106.6, 289.4),
+            g(0xE088, 115.0, 120.0, 293.0),
+        ]);
+        dev.clefs_with_a_digit_8();
+        let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE052, 0xE050, 0xE050, 0xE088]);
+    }
+
+    #[test]
+    fn an_8_between_two_clefs_is_the_nearer_one_s() {
+        // a tenor's treble clef on the line at 250 with its 8 under it, and the bass clef of the
+        // next staff on the line at 276: the 8 stands over that clef too, but nearer the first
+        let mut dev = Collect::default();
+        let g = |code: u32, x0: f64, x1: f64, y: f64| Glyph {
+            code,
+            x0,
+            x1,
+            y,
+            size: 16.0,
+        };
+        dev.glyphs.extend([
+            g(0xE050, 96.0, 106.0, 250.0),
+            g(0xE888, 99.0, 103.0, 262.0),
+            g(0xE062, 96.0, 107.0, 276.0),
+        ]);
+        dev.clefs_with_a_digit_8();
+        let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE052, 0xE062]);
     }
 
     #[test]

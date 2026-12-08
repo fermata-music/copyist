@@ -44,6 +44,12 @@ pub enum Family {
     /// The font of the Schubert and Wolf songs engraved for WIMA (capella's, by its layout): a
     /// black notehead at 0xE5, `A` and `E` the clefs, `Q` `R` `S` the accidentals.
     Capella,
+    /// NoteWorthy Composer's fonts (NWC2STDA, NWCV15), a layout of their own: `a` and `b` the
+    /// clefs, `i` `j` `k` the whole, half and black noteheads, `d` `e` `f` the accidentals.
+    NoteWorthy,
+    /// Encore's Anastasia: Sonata's bytes for the noteheads, clefs and accidentals, with the
+    /// staff, the barlines, the stems and the ledger lines set as glyphs too (`encore_line`).
+    Encore,
     /// A font with no name: what Opus and Maestro agree on, and each one's own where the other
     /// has nothing.
     Either,
@@ -213,6 +219,12 @@ pub fn role_by_name(name: &str) -> Option<Role> {
     if has("doremi") {
         return Some(Role::Main(Family::Doremi));
     }
+    if has("anastasia") {
+        return Some(Role::Main(Family::Encore));
+    }
+    if n.starts_with("nwc") || has("noteworthy") {
+        return Some(Role::Main(Family::NoteWorthy));
+    }
     None
 }
 
@@ -222,6 +234,12 @@ pub fn main_glyph(family: Family, byte: u8, tall: bool) -> Option<Sym> {
     use Family::*;
     if family == Capella {
         return capella_glyph(byte);
+    }
+    if family == NoteWorthy {
+        return noteworthy_glyph(byte);
+    }
+    if family == Encore {
+        return encore_glyph(byte);
     }
     // what the family has of its own comes first
     let own = match (family, byte) {
@@ -323,6 +341,129 @@ pub fn main_glyph(family: Family, byte: u8, tall: bool) -> Option<Sym> {
     }
 }
 
+/// The noteheads of Encore's font: Sonata's, and a second black head at 0xF6.
+pub fn is_encore_head(byte: u8) -> bool {
+    matches!(byte, 0xCF | 0xF6 | 0xFA | 0x77)
+}
+
+/// A line Encore sets as a glyph of its music font.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EncoreLine {
+    /// A piece of the staff, an em long: five lines from the origin up, a space (a quarter of
+    /// the em) apart.
+    Staff,
+    /// A barline, the staff's height from the origin up.
+    Bar,
+    /// A piece of a stem, 0.259 em long, up from the origin or down from it.
+    StemUp,
+    StemDown,
+    /// A ledger line, half an em long, at the origin.
+    Ledger,
+}
+
+/// The line a byte of Encore's font draws, if it draws one.
+pub fn encore_line(byte: u8) -> Option<EncoreLine> {
+    match byte {
+        0x3D => Some(EncoreLine::Staff),
+        0x6C | 0xD2 | 0xD3 => Some(EncoreLine::Bar),
+        0xC7 => Some(EncoreLine::StemUp),
+        0xC8 => Some(EncoreLine::StemDown),
+        0x5F => Some(EncoreLine::Ledger),
+        _ => None,
+    }
+}
+
+/// The SMuFL glyph of a byte of Encore's font. Its clefs have their origin on the staff's
+/// bottom line, and its flags at their note's head, the stem's length (3.5 spaces) off the
+/// stem's end, where SMuFL's origin is. Every entry was seen in a score.
+fn encore_glyph(byte: u8) -> Option<Sym> {
+    let at = |code: u32, rise: f64, shift: f64| {
+        Some(Sym {
+            code,
+            scale: 1.0,
+            rise,
+            shift,
+        })
+    };
+    match byte {
+        0x77 => sym(0xE0A2),
+        0xFA => sym(0xE0A3),
+        0xCF | 0xF6 => sym(0xE0A4),
+        0x26 => risen(0xE050, 0.25),
+        0x3F => risen(0xE062, 0.75),
+        0x62 => sym(0xE260),
+        0x6E => sym(0xE261),
+        0x23 => sym(0xE262),
+        0x2E => sym(DOT_BY_PLACE),
+        // flags: for a stem up, right of the head; for a stem down, under it
+        0x6A => at(0xE240, 0.874, 0.282),
+        0x6B => at(0xE242, 0.874, 0.282),
+        0x4A => at(0xE241, -0.874, 0.0),
+        0x4B => at(0xE243, -0.874, 0.0),
+        // rests: the whole rest hangs from the line a space over its origin
+        0xB7 => risen(0xE4E3, 0.25),
+        0xEE => sym(0xE4E4),
+        0xCE => sym(0xE4E5),
+        0xE4 => sym(0xE4E6),
+        0x63 => sym(0xE08A),
+        0x43 => sym(0xE08B),
+        // the 8 under a clef an octave off
+        0xA5 => sym(0xE888),
+        0x2C => sym(0xE4CE),
+        _ => None,
+    }
+}
+
+/// The noteheads of NoteWorthy's layout: whole, half, black.
+pub fn is_noteworthy_head(byte: u8) -> bool {
+    matches!(byte, 0x69..=0x6B)
+}
+
+/// The SMuFL glyph of a byte of NoteWorthy's fonts. Its em is five staff spaces, not four (a
+/// notehead is 0.204 em high), so every glyph is 0.816 the size its font says; its clefs, time
+/// signatures and digits have their origin on the staff's bottom line. Every entry was seen in
+/// a score; a byte not seen is not guessed.
+fn noteworthy_glyph(byte: u8) -> Option<Sym> {
+    let at = |code: u32, rise: f64| {
+        Some(Sym {
+            code,
+            scale: 0.816,
+            rise,
+            shift: 0.0,
+        })
+    };
+    match byte {
+        0x69 => at(0xE0A2, 0.0),
+        0x6A => at(0xE0A3, 0.0),
+        0x6B => at(0xE0A4, 0.0),
+        // the clefs: the G line a space over the bottom line, the F line three
+        0x61 => at(0xE050, 0.204),
+        0x62 => at(0xE062, 0.612),
+        0x64 => at(0xE262, 0.0),
+        0x65 => at(0xE261, 0.0),
+        0x66 => at(0xE260, 0.0),
+        // rests: the whole rest hangs from its origin and the half rest sits on it, as SMuFL's
+        0x6C => at(0xE4E3, 0.0),
+        0x6D => at(0xE4E4, 0.0),
+        0x6E => at(0xE4E5, 0.0),
+        0x7A => at(DOT_BY_PLACE, 0.0),
+        // flags, for a stem up and a stem down (NWC2STDA's bytes, then NWCV15's)
+        0x82 | 0x73 => at(0xE240, NOTEWORTHY_FLAG_UP),
+        0x87 | 0x74 => at(0xE241, 0.0),
+        // time signatures: common time and the digits, two spaces high from the origin
+        0x44 => at(0xE08A, 0.204),
+        0x30..=0x39 => at(0xE080 + (byte - 0x30) as u32, 0.204),
+        // the 8 under a clef an octave off
+        0x4D => at(0xE888, 0.0),
+        0x41 => at(0xE4A0, 0.0),
+        _ => None,
+    }
+}
+
+/// How far over its origin NoteWorthy's flag for a stem up has its top (the stem's end, where
+/// SMuFL's origin is).
+const NOTEWORTHY_FLAG_UP: f64 = 0.407;
+
 /// The noteheads of the capella layout: whole, half, black.
 pub fn is_capella_head(byte: u8) -> bool {
     matches!(byte, 0xE3..=0xE5)
@@ -335,6 +476,10 @@ fn capella_glyph(byte: u8) -> Option<Sym> {
         0xE3 => sym(0xE0A2),
         0xE4 => sym(0xE0A3),
         0xE5 => sym(0xE0A4),
+        // the breve and its rest, known by their outlines alone (`shapes.rs`): the bytes are
+        // those before the whole note's and the whole rest's, for want of the font's own
+        0xE2 => sym(0xE0A0),
+        0x48 => sym(0xE4E2),
         // clefs, and the small ones of a change
         0x41 => sym(0xE050),
         0x42 => sym(0xE07A),
@@ -443,6 +588,11 @@ pub fn marks_glyph(byte: u8, tall: bool) -> Option<Sym> {
         0x73 => sym(0xE524),
         0x7A => sym(0xE525),
         0x30..=0x39 => sym(0xE880 + (byte - 0x30) as u32),
+        // the flat and the sharp an edition sets over a note (musica ficta): they stand on
+        // their origin as letters do, where SMuFL's have theirs at the flat's bowl and the
+        // sharp's middle
+        0x62 => risen(0xE260, 0.2),
+        0x23 => risen(0xE262, 0.37),
         _ => None,
     }
 }
@@ -516,6 +666,45 @@ mod tests {
     }
 
     #[test]
+    fn encore_s_font_sets_its_lines_as_glyphs() {
+        assert_eq!(
+            role_by_name("PBPJLP+Anastasia"),
+            Some(Role::Main(Family::Encore))
+        );
+        let g = |b: u8| main_glyph(Family::Encore, b, false).map(|s| s.code);
+        assert_eq!(
+            (g(0xCF), g(0xF6), g(0xFA), g(0x77)),
+            (Some(0xE0A4), Some(0xE0A4), Some(0xE0A3), Some(0xE0A2))
+        );
+        // the staff, a barline and a stem's piece are lines, not glyphs
+        assert_eq!(encore_line(0x3D), Some(EncoreLine::Staff));
+        assert_eq!(encore_line(0x6C), Some(EncoreLine::Bar));
+        assert_eq!(encore_line(0xC7), Some(EncoreLine::StemUp));
+        assert_eq!((encore_line(0xCF), g(0x3D)), (None, None));
+    }
+
+    #[test]
+    fn noteworthy_s_layout_is_its_own() {
+        assert_eq!(
+            role_by_name("XGQFDG+NWC2STDA"),
+            Some(Role::Main(Family::NoteWorthy))
+        );
+        assert_eq!(role_by_name("NWCV15"), Some(Role::Main(Family::NoteWorthy)));
+        let g = |b: u8| main_glyph(Family::NoteWorthy, b, false).map(|s| s.code);
+        assert_eq!(
+            (g(0x69), g(0x6A), g(0x6B)),
+            (Some(0xE0A2), Some(0xE0A3), Some(0xE0A4))
+        );
+        assert_eq!((g(0x61), g(0x62)), (Some(0xE050), Some(0xE062)));
+        // both fonts' bytes for a flag, and no notehead at Sonata's bytes
+        assert_eq!((g(0x82), g(0x73)), (Some(0xE240), Some(0xE240)));
+        assert_eq!((g(0xCF), g(0x77)), (None, None));
+        // its em is five spaces: a glyph is 0.816 its font's size, a clef's origin the bottom line
+        let clef = main_glyph(Family::NoteWorthy, 0x61, true).unwrap();
+        assert_eq!((clef.scale, clef.rise), (0.816, 0.204));
+    }
+
+    #[test]
     fn capella_s_layout_is_its_own() {
         let g = |b: u8| main_glyph(Family::Capella, b, false).map(|s| s.code);
         assert_eq!(g(0xE5), Some(0xE0A4));
@@ -578,6 +767,9 @@ mod tests {
             main_glyph(Family::Maestro, 0x46, true).unwrap().code,
             0xE52D
         );
+        // Opus Text's flat and sharp, as set over a note
+        assert_eq!(marks_glyph(0x62, false).unwrap().code, 0xE260);
+        assert_eq!(marks_glyph(0x23, false).unwrap().code, 0xE262);
         // a small f is Opus Special's grace notehead, a tall one Opus Text's forte
         assert_eq!(special_glyph(0x66, false).unwrap().scale, 0.6);
         assert!(special_glyph(0x66, true).is_none());

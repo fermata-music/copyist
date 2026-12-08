@@ -1258,7 +1258,24 @@ pub fn read_staff_bar(
             }
         }
     }
+    // (a sign in parentheses of the text font is a suggestion said in words, not the note's)
+    let in_words = |g: &Glyph| {
+        pg.letters.iter().any(|c| {
+            (c.base - g.y).abs() < 1.5 * sp
+                && ((c.ch == '(' && (g.x0 - c.x1).abs() < 0.6 * sp)
+                    || (c.ch == ')' && (c.x0 - g.x1).abs() < 0.6 * sp))
+        })
+    };
+    let mut said = Vec::new();
+    accs.retain(|g| {
+        let words = in_words(g);
+        if words {
+            said.push(*g);
+        }
+        !words
+    });
     editorial_signs(&mut out, &mut accs, &inside, bottom, sp);
+    accs.append(&mut said);
     crate::doubt::unclaimed_signs(&mut out, &accs, sp);
     if out.iter().any(|c| unison_on_one_stem(c, sp)) {
         return Err(Untaken::new("two heads at one place on one stem"));
@@ -1270,9 +1287,12 @@ pub fn read_staff_bar(
 
 /// An editorial accidental (musica ficta) is printed over its note, above the staff, not
 /// before it: a sign left unclaimed, above the top line, centred over a head and the nearest
-/// head there, at a sign's full size, is that head's. The head above all the chord's others
-/// takes it; one the chord has a sign for already doesn't. Not a sign under the staff (figured
-/// bass), a small one, or one over an ornament or articulation (a trill's).
+/// head there, is that head's. The head above all the chord's others takes it; one the chord
+/// has a sign for already doesn't. Not a sign under the staff (figured bass), or one over an
+/// ornament or articulation (a trill's). An edition sets these signs small as often as not
+/// (Sibelius's, in its text font): a small one is a note's where no ornament or articulation
+/// stands anywhere about it, nor a grace note: an ornament's own sign is small too, set beside or
+/// under it, and so is a grace note's.
 fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bottom: f64, sp: f64) {
     let top = bottom - 4.0 * sp;
     let marks: Vec<&Glyph> = inside
@@ -1305,7 +1325,17 @@ fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bott
         let between = marks
             .iter()
             .any(|m| ((m.x0 + m.x1) / 2.0 - mid).abs() < 1.0 * sp && g.y < m.y && m.y < h.y);
-        if between || g.size < 0.85 * h.size {
+        // (or a grace note: its sign is small, and the note may not have taken it)
+        let about = marks
+            .iter()
+            .any(|m| ((m.x0 + m.x1) / 2.0 - mid).abs() < 2.5 * sp && (m.y - g.y).abs() < 2.5 * sp)
+            || out.iter().any(|c| {
+                c.grace.is_some()
+                    && c.heads
+                        .iter()
+                        .any(|n| ((n.x0 + n.x1) / 2.0 - mid).abs() < 4.0 * sp)
+            });
+        if between || (g.size < 0.85 * h.size && about) {
             return true;
         }
         let c = &mut out[ci];
@@ -3698,10 +3728,22 @@ mod tests {
         let mut accs = vec![sign(10.2, -3.0, 1.0)];
         editorial_signs(&mut out, &mut accs, &[trill], 4.0, sp);
         assert!(out[0].accs.is_empty());
-        // a sharp at a small size
+        // a sharp at a small size beside a trill: the trill's
+        let beside = Glyph {
+            x0: 8.0,
+            x1: 9.2,
+            y: -2.2,
+            ..trill
+        };
         let mut accs = vec![sign(10.2, -2.0, 0.6)];
-        editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+        editorial_signs(&mut out, &mut accs, &[beside], 4.0, sp);
         assert!(out[0].accs.is_empty());
+        // a small sharp with nothing about it: the note's, as an edition sets it
+        let mut alone = vec![head(10.0)];
+        let mut accs = vec![sign(10.2, -2.0, 0.6)];
+        editorial_signs(&mut alone, &mut accs, &[], 4.0, sp);
+        assert_eq!(alone[0].accs.get(&8), Some(&(1, false)));
+        assert!(accs.is_empty());
         // a head that has its own sign keeps it
         out[0].accs.insert(8, (0, false));
         let mut accs = vec![sign(10.2, -2.0, 1.0)];

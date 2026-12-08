@@ -199,7 +199,200 @@ fn clef_of(g: &Glyph, st: &Staff) -> Option<&'static str> {
     smufl::clef_on(g.code, (st.bottom() - g.y) / st.sp() + 1.0)
 }
 
-/// The clef a staff's first note is read in: the last clef before the system's first note or
+/// Where the music of a piece's first system starts, when something is set before it: an edition
+/// of old music prints each voice's first notes in the source's own clef on a short staff before
+/// the system (an incipit), or the voice's range as two noteheads before the clef. The system's
+/// own clefs stand in a column, one on every staff; where a notehead or a rest stands before the
+/// rightmost such column in the system's first third, what is before the column is not the
+/// piece's music. An incipit's staves end before the system's begin and stand each alone, or in
+/// the source's clefs: where a line joins the system's staves before those notes and every staff
+/// has there the clef it has in the system, they are a first bar set apart, and music. A range's notes stand before their staff's first clef with no barline after them (a
+/// line at a notehead is a stem, or the line joining the range's two notes): after a clef, or
+/// with a barline, they are a first bar, and the clefs are said again after it. None where
+/// nothing is before the clefs.
+fn prefatory_end(
+    pg: &Page,
+    staff_glyphs: &[Vec<Glyph>],
+    staves: &[Staff],
+    left: f64,
+    right: f64,
+) -> Option<f64> {
+    let sp = staves[0].sp();
+    let clefs: Vec<Vec<f64>> = staff_glyphs
+        .iter()
+        .zip(staves)
+        .map(|(gs, st)| {
+            gs.iter()
+                .filter(|g| clef_of(g, st).is_some() && g.x0 < left + (right - left) / 3.0)
+                .map(|g| g.x0)
+                .collect()
+        })
+        .collect();
+    let column = clefs[0]
+        .iter()
+        .filter(|&&x| {
+            clefs
+                .iter()
+                .all(|xs| xs.iter().any(|&o| (o - x).abs() < 1.0 * sp))
+        })
+        .cloned()
+        .fold(f64::MIN, f64::max);
+    if column == f64::MIN {
+        return None;
+    }
+    let cut = column - 0.5 * sp;
+    let mid = |g: &Glyph| (g.x0 + g.x1) / 2.0;
+    let heads: Vec<&Glyph> = staff_glyphs
+        .iter()
+        .flatten()
+        .filter(|g| smufl::head(g.code).is_some())
+        .collect();
+    let first = staff_glyphs
+        .iter()
+        .flatten()
+        .filter(|g| smufl::head(g.code).is_some() || smufl::rest(g.code).is_some())
+        .map(mid)
+        .filter(|&x| x < cut)
+        .fold(f64::MAX, f64::min);
+    if first == f64::MAX {
+        return None;
+    }
+    let (top, bottom) = (staves[0].top(), staves[0].bottom());
+    let broken = staves[0].breaks.iter().any(|&(a, b)| first < b && a < cut);
+    if broken {
+        // an incipit: staves of their own, each alone. A line that joins the system's staves
+        // before those notes makes them the system's (a first bar set apart from the rest)
+        let foot = staves[staves.len() - 1].bottom();
+        let joined = pg.vlines.iter().any(|v| {
+            left - 0.5 * sp <= v.x
+                && v.x < first
+                && v.y0 <= top + 0.4 * sp
+                && v.y1 >= foot - 0.4 * sp
+        });
+        // (set apart, a first bar says the system's own clefs: an incipit joined by a bracket
+        // has the source's, another clef than the system's on some staff, or none the reader
+        // knows)
+        let said_again = staff_glyphs.iter().zip(staves).all(|(gs, st)| {
+            let clef_at = |from: f64, to: f64| {
+                gs.iter()
+                    .filter(|g| from <= g.x0 && g.x0 < to)
+                    .filter_map(|g| Some((g.x0, clef_of(g, st)?)))
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|c| c.1)
+            };
+            let before = clef_at(f64::MIN, first);
+            before.is_some() && before == clef_at(cut, column + sp)
+        });
+        // (a staff alone has no line to be joined by: its own clef said before the break makes
+        // those notes a first bar, any other clef, or none, an incipit)
+        if staves.len() == 1 {
+            return (!said_again).then_some(cut);
+        }
+        return (!(joined && said_again)).then_some(cut);
+    }
+    // a voice's range: its notes stand before the staff's first clef, with no barline after them
+    let from = staves[0]
+        .breaks
+        .iter()
+        .map(|b| b.1)
+        .filter(|&b| b <= first)
+        .fold(left - 2.0 * sp, f64::max);
+    let clef_before = clefs
+        .iter()
+        .any(|xs| xs.iter().any(|&x| from - 0.5 * sp <= x && x < first));
+    let barred = pg.vlines.iter().any(|v| {
+        first < v.x
+            && v.x < cut
+            && v.y0 <= top + 0.4 * sp
+            && v.y1 >= bottom - 0.4 * sp
+            && !heads
+                .iter()
+                .any(|h| h.x0 - 0.3 * sp <= v.x && v.x <= h.x1 + 0.3 * sp)
+    });
+    (!barred && !clef_before).then_some(cut)
+}
+
+/// The voices' ranges where an edition sets them after the clef and the signatures: on every
+/// staff of the piece's first system, small noteheads with no stem, all at one place across the
+/// staves, before the system's first note or rest of full size. Each staff's, to leave out. A
+/// grace note has a stem, and a cue's notes do not stand at one place on every staff.
+fn ranges_after_signatures(pg: &Page, staff_glyphs: &[Vec<Glyph>], sp: f64) -> Vec<Vec<Glyph>> {
+    let none = vec![Vec::new(); staff_glyphs.len()];
+    if pg.size <= 0.0 {
+        return none;
+    }
+    let full = |g: &Glyph| g.size >= 0.8 * pg.size;
+    let first = staff_glyphs
+        .iter()
+        .flatten()
+        .filter(|g| full(g) && (smufl::head(g.code).is_some() || smufl::rest(g.code).is_some()))
+        .map(|g| g.x0)
+        .fold(f64::MAX, f64::min);
+    let stemmed = |h: &Glyph| {
+        pg.vlines.iter().any(|v| {
+            v.y1 - v.y0 > 2.0 * sp
+                && h.x0 - 0.2 * sp <= v.x
+                && v.x <= h.x1 + 0.2 * sp
+                && v.y0 - 0.3 * sp <= h.y
+                && h.y <= v.y1 + 0.3 * sp
+        })
+    };
+    let small: Vec<Vec<Glyph>> = staff_glyphs
+        .iter()
+        .map(|gs| {
+            gs.iter()
+                .filter(|g| smufl::head(g.code).is_some() && !full(g) && g.x1 < first)
+                .copied()
+                .collect()
+        })
+        .collect();
+    let xs: Vec<f64> = small.iter().flatten().map(|g| g.x0).collect();
+    let (lo, hi) = xs
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, &x| (a.0.min(x), a.1.max(x)));
+    let column = small.iter().all(|gs| !gs.is_empty()) && hi - lo < 1.5 * sp;
+    if column && !small.iter().flatten().any(stemmed) {
+        small
+    } else {
+        none
+    }
+}
+
+/// The score's systems, where a PDF binds the score with its parts after it, and the page the
+/// parts start on. The parts say the score's music again on fewer staves: after the last system
+/// with all the score's staves, a system that is the first on its page and opens as a piece does
+/// (a clef and a time signature before its first note) starts them, where what follows it is at
+/// least as many systems as the score has (one part alone, or a last movement for fewer voices,
+/// is shorter than the score and stays).
+fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Option<usize>) {
+    let most = systems.iter().map(|s| s.staves.len()).max().unwrap_or(0);
+    let Some(last_full) = systems.iter().rposition(|s| s.staves.len() == most) else {
+        return (systems, None);
+    };
+    if most < 2 {
+        return (systems, None);
+    }
+    let opens = |s: &System| {
+        let st = &s.staves[0];
+        let (sp, upto) = (st.sp(), st.left + 0.25 * (st.right - st.left));
+        let on = |g: &&Glyph| g.x0 < upto && st.top() - sp < g.y && g.y < st.bottom() + sp;
+        let gs = || pages[s.page].glyphs.iter().filter(on);
+        gs().any(|g| smufl::is_time(g.code)) && gs().any(|g| clef_of(g, st).is_some())
+    };
+    let start = (last_full + 1..systems.len()).find(|&k| {
+        systems[k - 1].page != systems[k].page
+            && systems.len() - k > last_full
+            && opens(&systems[k])
+    });
+    match start {
+        Some(k) => {
+            let page = systems[k].page;
+            (systems.into_iter().take(k).collect(), Some(page))
+        }
+        None => (systems, None),
+    }
+}
+
 /// rest (a clef changed at once is set after the staff's opening clef, before the first note).
 fn opening_clef(gs: &[Glyph], st: &Staff, first_event: f64) -> Option<&'static str> {
     gs.iter()
@@ -366,7 +559,7 @@ fn read_pass(
     max_unread: f64,
     twins: &crate::repeats::Twins,
 ) -> Result<Reading, Refusal> {
-    let systems = layout::systems(pages);
+    let (systems, parts_from) = score_without_parts(pages, layout::systems(pages));
     if systems.is_empty() {
         return Err(refuse("it has no staves drawn as lines: it is not a notation program's PDF (a scan, or a picture)"));
     }
@@ -453,6 +646,18 @@ fn read_pass(
     let mut first_unread: Option<(usize, usize)> = None;
     let mut done = String::new();
     let mut notices = Vec::new();
+    if let Some(page) = parts_from {
+        notices.push(format!(
+            "left out: the parts bound after the score (from page {})",
+            page + 1
+        ));
+    }
+    if pages.iter().any(|pg| pg.shape_heads) {
+        notices.push("shape-note heads are given as the usual heads".to_string());
+    }
+    if pages.iter().any(|pg| !pg.tablatures().is_empty()) {
+        notices.push("left out: the tablature (its staves of six lines)".to_string());
+    }
     let mut total_bars = 0;
     let last_system = systems.len() - 1;
     for (si, sys) in systems.iter().enumerate() {
@@ -1323,13 +1528,19 @@ fn bars_drawn_wide(xs: &[f64], left: f64, right: f64, first_event: f64, sp: f64)
         .any(|&x| x - left > 3.0 * sp && x >= first_event && x < right - 2.5 * sp)
 }
 
+/// Why a staff's bar is not read beside a barline it alone has not.
+const LONE_UNBARRED: &str = "its staff alone has no barline where the system's other staves have one (a voice barred by itself)";
+
 /// Barlines drawn as thin as the stems: at one place across the system, lines that each run from
 /// a staff's top line to a staff's bottom line, end to end, and between them cross every staff
 /// (one line through the system, or one for the voice's staff and one for the piano's two). A
 /// stem ends where its notes are. The system's last barline, at its staves' right end, must be
 /// among them: where it is not, these are not its barlines.
 fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64) -> Vec<f64> {
-    let near = 0.15 * sp;
+    // (three tenths of a space: Encore's barlines, set as glyphs from the system's foot up, end
+    // short of a top staff set a little off the glyphs' grid, and a printer driver may draw a
+    // staff's barline a quarter of a space off its lines)
+    let near = 0.3 * sp;
     let at_top = |y: f64| staves.iter().any(|s| (s.top() - y).abs() <= near);
     let at_bottom = |y: f64| staves.iter().any(|s| (s.bottom() - y).abs() <= near);
     let mut by_x: BTreeMap<i64, Vec<&crate::page::VLine>> = BTreeMap::new();
@@ -1339,13 +1550,43 @@ fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64
     }) {
         by_x.entry((v.x * 10.0).round() as i64).or_default().push(v);
     }
+    // (a small staff's piece of a barline may be drawn a tenth of a point off the others')
+    let mut merged: BTreeMap<i64, Vec<&crate::page::VLine>> = BTreeMap::new();
+    let mut last: Option<i64> = None;
+    for (x, vs) in by_x {
+        let at = match last {
+            Some(l) if x - l <= 2 => l,
+            _ => x,
+        };
+        merged.entry(at).or_default().extend(vs);
+        last = Some(at);
+    }
+    let by_x = merged;
+    // (a stem has its notehead at it: stems of one length on every staff at one place, each
+    // from its staff's top line to the bottom one, are a chord's)
+    let stem = |v: &crate::page::VLine| {
+        pg.glyphs.iter().any(|g| {
+            smufl::head(g.code).is_some()
+                && g.x0 - 0.3 * sp <= v.x
+                && v.x <= g.x1 + 0.3 * sp
+                && v.y0 - sp <= g.y
+                && g.y <= v.y1 + sp
+        })
+    };
+    // (in a system of four staves or more one may go without: a voice in long notes, a cantus
+    // firmus, whose staff an edition leaves unbarred where a note is held through)
+    let spared = usize::from(staves.len() >= 4);
     let xs: Vec<f64> = by_x
         .into_iter()
         .filter(|(_, vs)| {
-            staves.iter().all(|s| {
-                vs.iter()
-                    .any(|v| v.y0 <= s.top() + near && s.bottom() - near <= v.y1)
-            })
+            let crossed = staves
+                .iter()
+                .filter(|s| {
+                    vs.iter()
+                        .any(|v| v.y0 <= s.top() + near && s.bottom() - near <= v.y1)
+                })
+                .count();
+            !vs.iter().any(|v| stem(v)) && crossed + spared >= staves.len()
         })
         .map(|(x, _)| x as f64 / 10.0)
         .collect();
@@ -1379,6 +1620,45 @@ fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64
         xs
     } else {
         Vec::new()
+    }
+}
+
+/// Barlines an edition of old music sets outside the staves, so that no line cuts a long note:
+/// at one place across the system, a line through each gap between two staves, from the upper
+/// staff's bottom line to the lower's top line (Mensurstriche), or on every staff a tick that
+/// stands on its top line. Looked for only where the system has no barline through its staves
+/// but its last. A stem ends at its notes, not on a staff's outer line on every staff at once.
+fn barlines_outside(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64) -> Vec<f64> {
+    let near = 0.15 * sp;
+    let inside = |v: &&crate::page::VLine| left + 3.0 * sp < v.x && v.x <= right + 0.4 * sp;
+    let mut between: BTreeMap<i64, BTreeSet<usize>> = BTreeMap::new();
+    let mut ticks: BTreeMap<i64, BTreeSet<usize>> = BTreeMap::new();
+    for v in pg.vlines.iter().filter(inside) {
+        let x = (v.x * 10.0).round() as i64;
+        for (i, s) in staves.iter().enumerate() {
+            if let Some(next) = staves.get(i + 1) {
+                if (v.y0 - s.bottom()).abs() <= near && (v.y1 - next.top()).abs() <= near {
+                    between.entry(x).or_default().insert(i);
+                }
+            }
+            let rise = s.top() - v.y0;
+            if (v.y1 - s.top()).abs() <= near && rise > 1.0 * sp && rise < 5.0 * sp {
+                ticks.entry(x).or_default().insert(i);
+            }
+        }
+    }
+    let gaps = staves.len() - 1;
+    let all = |m: BTreeMap<i64, BTreeSet<usize>>, n: usize| -> Vec<f64> {
+        m.into_iter()
+            .filter(|(_, at)| n > 0 && at.len() == n)
+            .map(|(x, _)| x as f64 / 10.0)
+            .collect()
+    };
+    let lines = all(between, gaps);
+    if lines.is_empty() {
+        all(ticks, staves.len())
+    } else {
+        lines
     }
 }
 
@@ -1886,7 +2166,7 @@ fn read_system(
 ) -> Res<SystemRead> {
     let mine = &sys.staves;
     let sp = mine[0].sp();
-    let left = mine.iter().map(|s| s.left).fold(f64::MAX, f64::min);
+    let mut left = mine.iter().map(|s| s.left).fold(f64::MAX, f64::min);
     let right = mine.iter().map(|s| s.right).fold(f64::MIN, f64::max);
     let top0 = mine[0].top();
     let bot0 = mine[0].bottom();
@@ -1910,9 +2190,25 @@ fn read_system(
                 .collect()
         })
         .collect();
+    let mut staff_glyphs = staff_glyphs;
+    // what an edition of old music sets before the piece's first clefs is not its music
+    let prefatory = first_piece
+        .then(|| prefatory_end(pg, &staff_glyphs, mine, left, right))
+        .flatten();
+    if let Some(cut) = prefatory {
+        for gs in staff_glyphs.iter_mut() {
+            gs.retain(|g| (g.x0 + g.x1) / 2.0 >= cut);
+        }
+        left = cut;
+    }
+    if first_piece {
+        let ranges = ranges_after_signatures(pg, &staff_glyphs, sp);
+        for (gs, out) in staff_glyphs.iter_mut().zip(&ranges) {
+            gs.retain(|g| !out.contains(g));
+        }
+    }
     // a note between two staves is the staff's whose ledger lines reach it (halfway is only a
     // guess): it goes there with its accidentals and dots
-    let mut staff_glyphs = staff_glyphs;
     // a head out past the system's outer staves that no ledger line of theirs reaches, toward
     // the system beside on the page, is that system's
     let last = mine.len() - 1;
@@ -2027,10 +2323,13 @@ fn read_system(
         })
         .map(|v| (v.x * 10.0).round() / 10.0)
         .collect();
-    if !bars_drawn_wide(&xs, left, right, first_event, sp) {
-        xs.extend(full_height_lines(pg, mine, sp, left, right));
-    }
+    // (and where some are drawn wide, a repeat's or an ending's, the plain ones between them
+    // may still be as thin as the stems)
+    xs.extend(full_height_lines(pg, mine, sp, left, right));
     xs.extend(thinner_than_stems(pg, mine, sp, left, right));
+    if !bars_drawn_wide(&xs, left, right, first_event, sp) {
+        xs.extend(barlines_outside(pg, mine, sp, left, right));
+    }
     xs.sort_by(f64::total_cmp);
     xs.dedup();
     let mut groups: Vec<Vec<f64>> = Vec::new();
@@ -3322,6 +3621,43 @@ fn read_system(
         crate::longbars::as_its_staves_agree(read, evs, sp, &lens, edges[b + 1]);
         short_bars.insert(b);
     }
+    // a staff that alone goes without a barline the system's other staves have (four staves or
+    // more: `full_height_lines`) is barred by itself, a voice in long notes set to another
+    // measure: the bars on either side of that barline are not its bars, and are left unread
+    if mine.len() >= 4 {
+        let through = |i: usize, x: f64| {
+            pg.vlines.iter().any(|v| {
+                (v.x - x).abs() < 0.15 * sp
+                    && v.y0 <= mine[i].top() + 0.3 * sp
+                    && v.y1 >= mine[i].bottom() - 0.3 * sp
+            })
+        };
+        for k in 1..edges.len() {
+            let with: Vec<usize> = (0..mine.len()).filter(|&i| through(i, edges[k])).collect();
+            if with.len() + 1 != mine.len() {
+                continue;
+            }
+            let lone = (0..mine.len()).find(|i| !with.contains(i)).unwrap();
+            for b in [k - 1, k] {
+                if let Some(bar) = all_voices.get_mut(b) {
+                    bar[lone] = Err(LONE_UNBARRED.to_string());
+                }
+            }
+        }
+    }
+    // a whole bar that holds what its staves agree it holds, not what its time says
+    let mut free_bars: BTreeSet<usize> = BTreeSet::new();
+    for b in 0..groups.len() {
+        if short_bars.contains(&b) || own[b].iter().any(|t| t.is_some()) {
+            continue;
+        }
+        let lens: Vec<Q> = (0..mine.len()).map(|i| len_of(i, b)).collect();
+        let (read, evs) = (&mut all_voices[b], &per_bar[b]);
+        if crate::longbars::free_as_its_staves_agree(read, evs, sp, &lens, edges[b + 1]) {
+            short_bars.insert(b);
+            free_bars.insert(b);
+        }
+    }
     for i in 0..mine.len() {
         let kept = carry.tupleted.entry(names[i].clone()).or_default();
         kept.extend(
@@ -3695,7 +4031,8 @@ fn read_system(
             pickup,
             short,
             free: held > len
-                && crate::longbars::pieces(continues, carry.runs.open, nb).contains(&b),
+                && (free_bars.contains(&b)
+                    || crate::longbars::pieces(continues, carry.runs.open, nb).contains(&b)),
             time: bar_times[b],
             times: times.at.iter().map(|t| t[b]).collect(),
             time_sign: times.score_signs[b],
@@ -5827,6 +6164,170 @@ mod tests {
         assert!(!bars_drawn_wide(&[99.5], 0.0, 100.0, 10.0, 1.0));
         // an opening repeat sign, before the first note: the same
         assert!(!bars_drawn_wide(&[8.0, 99.5], 0.0, 100.0, 10.0, 1.0));
+    }
+
+    #[test]
+    fn a_staff_alone_has_an_incipit_where_its_clef_is_not_said_before_the_break() {
+        // a staff at 10 from 0 to 100, its lines broken from 20 to 27, a treble clef at 30
+        let g = |code: u32, x: f64, y: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 1.2,
+            y,
+            size: 4.0,
+        };
+        let mut st = [staff(10.0)];
+        st[0].breaks = vec![(20.0, 27.0)];
+        let end = |gs: Vec<Glyph>| prefatory_end(&Page::default(), &[gs], &st, 0.0, 100.0);
+        let (clef, head) = (|x: f64| g(0xE050, x, 13.0), |x: f64| g(0xE0A4, x, 12.0));
+        // a note before the break under no clef the reader knows (the source's): an incipit
+        assert_eq!(end(vec![head(15.0), clef(30.0), head(40.0)]), Some(29.5));
+        // under the staff's own clef, said again after the break: a first bar set apart
+        assert_eq!(
+            end(vec![clef(2.0), head(15.0), clef(30.0), head(40.0)]),
+            None
+        );
+    }
+
+    #[test]
+    fn what_stands_before_the_first_clefs_is_an_incipit_or_a_range_not_the_music() {
+        // two staves at 10 and 20 (a space is 1), from 0 to 100; a treble clef on each at 30
+        let g = |code: u32, x: f64, y: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 1.2,
+            y,
+            size: 4.0,
+        };
+        let v = |x: f64, y0: f64, y1: f64| crate::page::VLine { x, y0, y1, w: 0.1 };
+        let clef = |x: f64, top: f64| g(0xE050, x, top + 3.0);
+        let head = |x: f64, top: f64| g(0xE0A4, x, top + 2.0);
+        let staves = [staff(10.0), staff(20.0)];
+        let end =
+            |pg: &Page, gs: &[Vec<Glyph>], st: &[Staff]| prefatory_end(pg, gs, st, 0.0, 100.0);
+        // each voice's range, two noteheads before its clef: the music starts at the clefs
+        let range = vec![
+            vec![head(26.0, 10.0), clef(30.0, 10.0), head(40.0, 10.0)],
+            vec![head(26.0, 20.0), clef(30.0, 20.0), head(40.0, 20.0)],
+        ];
+        assert_eq!(end(&Page::default(), &range, &staves), Some(29.5));
+        // nothing before the clefs: nothing to leave out
+        let plain = vec![
+            vec![clef(30.0, 10.0), head(40.0, 10.0)],
+            vec![clef(30.0, 20.0), head(40.0, 20.0)],
+        ];
+        assert_eq!(end(&Page::default(), &plain, &staves), None);
+        // a first bar, its own clefs before it and a barline after, then the clefs said again
+        let bar = vec![
+            vec![
+                clef(2.0, 10.0),
+                head(15.0, 10.0),
+                clef(30.0, 10.0),
+                head(40.0, 10.0),
+            ],
+            vec![
+                clef(2.0, 20.0),
+                head(15.0, 20.0),
+                clef(30.0, 20.0),
+                head(40.0, 20.0),
+            ],
+        ];
+        let barred = Page {
+            vlines: vec![v(25.0, 10.0, 24.0)],
+            ..Page::default()
+        };
+        assert_eq!(end(&barred, &bar, &staves), None);
+        // an incipit: the staves' lines stop at 20 and start again at 27, each staff alone
+        let mut broken = [staff(10.0), staff(20.0)];
+        broken[0].breaks = vec![(20.0, 27.0)];
+        broken[1].breaks = vec![(20.0, 27.0)];
+        let incipit = vec![
+            vec![head(12.0, 10.0), clef(30.0, 10.0), head(40.0, 10.0)],
+            vec![head(12.0, 20.0), clef(30.0, 20.0), head(40.0, 20.0)],
+        ];
+        let lines = Page {
+            vlines: vec![v(20.0, 10.0, 14.0), v(20.0, 20.0, 24.0)],
+            ..Page::default()
+        };
+        assert_eq!(end(&lines, &incipit, &broken), Some(29.5));
+        // a line joining the staves before those notes, and no clef the reader knows there: an
+        // incipit under a bracket
+        let joined = Page {
+            vlines: vec![v(0.0, 10.0, 24.0), v(20.0, 10.0, 24.0)],
+            ..Page::default()
+        };
+        assert_eq!(end(&joined, &incipit, &broken), Some(29.5));
+        // joined, and each staff in the system's own clef before those notes: a first bar set
+        // apart, and music
+        let apart = vec![
+            vec![
+                clef(2.0, 10.0),
+                head(12.0, 10.0),
+                clef(30.0, 10.0),
+                head(40.0, 10.0),
+            ],
+            vec![
+                clef(2.0, 20.0),
+                head(12.0, 20.0),
+                clef(30.0, 20.0),
+                head(40.0, 20.0),
+            ],
+        ];
+        assert_eq!(end(&joined, &apart, &broken), None);
+        // joined, in another clef on one staff (the source's): an incipit
+        let bass = |x: f64, top: f64| g(0xE062, x, top + 1.0);
+        let source = vec![
+            vec![
+                clef(2.0, 10.0),
+                head(12.0, 10.0),
+                clef(30.0, 10.0),
+                head(40.0, 10.0),
+            ],
+            vec![
+                bass(2.0, 20.0),
+                head(12.0, 20.0),
+                clef(30.0, 20.0),
+                head(40.0, 20.0),
+            ],
+        ];
+        assert_eq!(end(&joined, &source, &broken), Some(29.5));
+    }
+
+    #[test]
+    fn barlines_set_between_the_staves_or_as_ticks_over_them_are_barlines() {
+        // three staves at 10, 30 and 50, from 0 to 100
+        let v = |x: f64, y0: f64, y1: f64| crate::page::VLine { x, y0, y1, w: 0.1 };
+        let staves = [staff(10.0), staff(30.0), staff(50.0)];
+        // lines through both gaps at 40 and 70; at 55 through one gap only (a stem, a bracket)
+        let between = Page {
+            vlines: vec![
+                v(40.0, 14.0, 30.0),
+                v(40.0, 34.0, 50.0),
+                v(70.0, 14.0, 30.0),
+                v(70.0, 34.0, 50.0),
+                v(55.0, 14.0, 30.0),
+            ],
+            ..Page::default()
+        };
+        assert_eq!(
+            barlines_outside(&between, &staves, 1.0, 0.0, 100.0),
+            vec![40.0, 70.0]
+        );
+        // a tick on every staff's top line at 60; a stem down to the top line of one staff
+        let ticks = Page {
+            vlines: vec![
+                v(60.0, 7.0, 10.0),
+                v(60.0, 27.0, 30.0),
+                v(60.0, 47.0, 50.0),
+                v(80.0, 7.5, 10.0),
+            ],
+            ..Page::default()
+        };
+        assert_eq!(
+            barlines_outside(&ticks, &staves, 1.0, 0.0, 100.0),
+            vec![60.0]
+        );
+        assert!(barlines_outside(&Page::default(), &staves, 1.0, 0.0, 100.0).is_empty());
     }
 
     #[test]

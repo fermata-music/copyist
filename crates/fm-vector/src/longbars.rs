@@ -135,6 +135,57 @@ pub fn as_its_staves_agree(
     }
 }
 
+/// A whole bar that holds more or less than its time with nothing printed to say so: an edition
+/// of old music barred by its phrases, not its time, or a last note written as long as it is
+/// held. Its time then vouches for no staff, and the staves vouch for each other as a piece's
+/// do: where no staff with notes was read as its time's bar, the staves are read with no length
+/// to fill, and that reading is taken where every voice of every staff holds the same, three
+/// staves or more say so (two may be one part's two hands misread alike) and the bar is short of
+/// twice its time. Whether it was.
+pub fn free_as_its_staves_agree(
+    voices: &mut [Result<Vec<Vec<Ev>>, String>],
+    evs: &[Vec<Ev>],
+    sp: f64,
+    lens: &[Q],
+    right: f64,
+) -> bool {
+    let noted = |v: &Result<Vec<Vec<Ev>>, String>| {
+        v.as_ref()
+            .is_ok_and(|vs| vs.iter().flatten().any(|e| e.is_note()))
+    };
+    if voices.iter().any(noted) || voices.iter().filter(|v| v.is_err()).count() < 3 {
+        return false;
+    }
+    let Some(again) = with_no_length_to_fill(evs, sp, lens, right) else {
+        return false;
+    };
+    let saying = again
+        .iter()
+        .filter(|vs| vs.iter().flatten().any(|e| e.is_note()))
+        .count();
+    if saying < 3 {
+        return false;
+    }
+    // a bar of twice its time or more is as likely two bars whose barline was not seen, which
+    // hold the same on every staff too: taken only where each voice is one note or rest (a last
+    // note written as the long it is held)
+    let share = (again.iter().zip(lens))
+        .flat_map(|(vs, &len)| shares(vs, len))
+        .max()
+        .unwrap_or(Q::ONE);
+    let one_each = again
+        .iter()
+        .flatten()
+        .all(|v| v.iter().filter(|e| e.rest != Rest::Blank).count() <= 1);
+    if share >= Q::int(2) && !one_each {
+        return false;
+    }
+    for (v, new) in voices.iter_mut().zip(again) {
+        *v = Ok(new);
+    }
+    true
+}
+
 fn with_no_length_to_fill(
     evs: &[Vec<Ev>],
     sp: f64,
@@ -885,6 +936,50 @@ V: c5/4 d5/4",
         e.dur = q(quarters);
         e.up = None;
         e
+    }
+
+    #[test]
+    fn a_whole_bar_holds_what_three_staves_agree_it_holds() {
+        let lens = [q(4), q(4), q(4)];
+        let err =
+            || Err::<Vec<Vec<Ev>>, String>("a bar whose notes do not add up to the time".into());
+        let free = |evs: &[Vec<Ev>], voices: &mut [Result<Vec<Vec<Ev>>, String>]| {
+            free_as_its_staves_agree(voices, evs, 1.0, &lens, 100.0)
+        };
+        // six quarters under a C on each of three staves: the bar is six quarters long
+        let six = vec![timed(10.0, 4), timed(60.0, 2)];
+        let mut voices = vec![err(), err(), err()];
+        assert!(free(&[six.clone(), six.clone(), six.clone()], &mut voices));
+        assert!(voices.iter().all(|v| v.is_ok()));
+        // two staves alone do not vouch for each other, and a staff of five quarters disagrees
+        let mut voices = vec![err(), err()];
+        assert!(!free_as_its_staves_agree(
+            &mut voices,
+            &[six.clone(), six.clone()],
+            1.0,
+            &lens[..2],
+            100.0
+        ));
+        let five = vec![timed(10.0, 4), timed(60.0, 1)];
+        let mut voices = vec![err(), err(), err()];
+        assert!(!free(&[six.clone(), six.clone(), five], &mut voices));
+        // a staff whose notes fill the time says the bar is its time's
+        let mut voices = vec![Ok(vec![vec![timed(10.0, 4)]]), err(), err()];
+        assert!(!free(
+            &[vec![timed(10.0, 4)], six.clone(), six.clone()],
+            &mut voices
+        ));
+        // twice the time in many notes is as likely two bars with a barline not seen; in one
+        // note to a staff it is a last note held long
+        let two_bars = vec![timed(10.0, 4), timed(50.0, 2), timed(70.0, 2)];
+        let mut voices = vec![err(), err(), err()];
+        assert!(!free(
+            &[two_bars.clone(), two_bars.clone(), two_bars],
+            &mut voices
+        ));
+        let long = vec![timed(10.0, 8)];
+        let mut voices = vec![err(), err(), err()];
+        assert!(free(&[long.clone(), long.clone(), long], &mut voices));
     }
 
     #[test]

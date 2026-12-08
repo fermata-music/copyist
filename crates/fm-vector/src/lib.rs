@@ -174,6 +174,76 @@ pub fn describe_layout(bytes: &[u8]) -> Result<String, String> {
     Ok(out)
 }
 
+/// Every font as the reader takes it (`page::fonts_as_taken`).
+#[doc(hidden)]
+pub fn dump_fonts(bytes: &[u8]) -> Result<String, String> {
+    page::fonts_as_taken(bytes)
+}
+
+/// What a page (1-based) holds before any staff is looked for, for a PDF refused as having no
+/// staves: how many of each kind of thing, and the longest level lines and widest straight-edged
+/// shapes, which is where a staff's lines are if they are anywhere.
+#[doc(hidden)]
+pub fn dump_page(bytes: &[u8], page: usize) -> Result<String, String> {
+    let pages = page::read_pages(bytes)?;
+    let pg = pages.get(page.wrapping_sub(1)).ok_or("no such page")?;
+    let mut out = format!(
+        "page {page} of {}: width {:.0}, head size {:.1}; {} glyphs, {} letters, {} level lines, {} upright lines, {} shapes, {} curves, {} slanted lines, {} pictures, {} staves\n",
+        pages.len(),
+        pg.width,
+        pg.size,
+        pg.glyphs.len(),
+        pg.letters.len(),
+        pg.hlines.len(),
+        pg.vlines.len(),
+        pg.polys.len(),
+        pg.curves.len(),
+        pg.diagonals.len(),
+        pg.pictures.len(),
+        pg.staves().len()
+    );
+    let mut long: Vec<&page::HLine> = pg.hlines.iter().collect();
+    long.sort_by(|a, b| (b.x1 - b.x0).total_cmp(&(a.x1 - a.x0)));
+    for l in long.iter().take(24) {
+        out.push_str(&format!(
+            "hline x {:.1}-{:.1} y {:.2} w {:.2}\n",
+            l.x0, l.x1, l.y, l.w
+        ));
+    }
+    let mut wide: Vec<(f64, f64, f64, f64, usize)> = pg
+        .polys
+        .iter()
+        .map(|p| {
+            let f = |k: usize, lo: bool| {
+                p.iter().map(|q| if k == 0 { q.0 } else { q.1 }).fold(
+                    if lo { f64::MAX } else { f64::MIN },
+                    |a, v| {
+                        if lo {
+                            a.min(v)
+                        } else {
+                            a.max(v)
+                        }
+                    },
+                )
+            };
+            (f(0, true), f(0, false), f(1, true), f(1, false), p.len())
+        })
+        .collect();
+    wide.sort_by(|a, b| (b.1 - b.0).total_cmp(&(a.1 - a.0)));
+    for (x0, x1, y0, y1, n) in wide.iter().take(24) {
+        out.push_str(&format!(
+            "shape x {x0:.1}-{x1:.1} y {y0:.2}-{y1:.2} ({n} points)\n"
+        ));
+    }
+    for p in pg.pictures.iter().take(6) {
+        out.push_str(&format!(
+            "picture x {:.1}-{:.1} y {:.1}-{:.1} {}x{}\n",
+            p.x0, p.x1, p.y0, p.y1, p.w, p.h
+        ));
+    }
+    Ok(out)
+}
+
 /// Everything drawn over one system (1-based), for looking into a refusal: the music glyphs, the
 /// words, and the short lines, shapes and curves, by place.
 #[doc(hidden)]

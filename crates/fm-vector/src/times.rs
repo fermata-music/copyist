@@ -83,7 +83,73 @@ fn printed(s: &Seen, i: usize, lo: f64, hi: f64) -> Option<Res<(Time, Sign)>> {
         .find(|g| g.code == smufl::COMMON)
         .map(|_| "common"))
     .or_else(|| ts.iter().find(|g| g.code == smufl::CUT).map(|_| "cut"));
-    (!ts.is_empty()).then(|| time_of(&ts).map(|t| (t, sign)))
+    (!ts.is_empty()).then(|| {
+        time_of(&ts).map(|t| match sign {
+            // the C and the cut C of old music say the beat, and its editions bar two wholes
+            // under either: no bar of 4/4 or 2/2 holds a breve or two whole notes one after the
+            // other, so where the system has such a bar the sign is 4/2, and written so
+            Some(_) if holds_two_wholes(s) => ((4, 2), None),
+            _ => (t, sign),
+        })
+    })
+}
+
+/// Whether a system has a bar of two wholes: a breve (a note, or a rest), or on one staff two
+/// whole notes one after the other between two barlines.
+fn holds_two_wholes(s: &Seen) -> bool {
+    let breve = |g: &Glyph| g.code == 0xE0A0 || g.code == 0xE4E2;
+    if s.staff_glyphs.iter().flatten().any(breve) {
+        return true;
+    }
+    s.staff_glyphs.iter().any(|gs| {
+        s.edges.windows(2).any(|e| {
+            let mut xs: Vec<f64> = gs
+                .iter()
+                .filter(|g| g.code == 0xE0A2 && e[0] < g.x0 && g.x0 < e[1])
+                .map(|g| g.x0)
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            xs.windows(2).any(|w| w[1] - w[0] > 1.5 * s.sp)
+        })
+    }) || holds_more_in_open_heads(s)
+}
+
+/// Or a bar in which two staves each have whole and half notes, one after the other, of two
+/// wholes together (a whole and two halves; four halves): what a bar of 4/2 holds. Less says
+/// nothing, for on one staff two voices' notes may stand at three places in a bar of four
+/// quarters (a whole, and a half entering on its second beat); a system of one staff says it
+/// alone. Heads within a space and a half of the one before are a chord's, or two voices' on
+/// one beat, and count once, as the longer.
+fn holds_more_in_open_heads(s: &Seen) -> bool {
+    let over = |gs: &Vec<Glyph>, e: &[f64]| {
+        let mut heads: Vec<(f64, i64)> = gs
+            .iter()
+            .filter(|g| e[0] < g.x0 && g.x0 < e[1])
+            .filter_map(|g| match g.code {
+                0xE0A2 => Some((g.x0, 4)),
+                0xE0A3 => Some((g.x0, 2)),
+                _ => None,
+            })
+            .collect();
+        heads.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut held = 0;
+        let mut last: Option<(f64, i64)> = None;
+        for (x, q) in heads {
+            match last {
+                Some((at, was)) if x - at <= 1.5 * s.sp => held += (q - was).max(0),
+                _ => held += q,
+            }
+            last = Some((
+                x,
+                q.max(last.filter(|l| x - l.0 <= 1.5 * s.sp).map_or(0, |l| l.1)),
+            ));
+        }
+        held >= 8
+    };
+    let need = s.staff_glyphs.len().min(2);
+    s.edges
+        .windows(2)
+        .any(|e| s.staff_glyphs.iter().filter(|gs| over(gs, e)).count() >= need)
 }
 
 /// Each staff's time through a system. A signature at the system's start stands before its first
@@ -410,6 +476,55 @@ mod tests {
         let (mut score, mut own) = (0, vec![None; 3]);
         let lines = lines_for(&names, &[2, 0, 0], 0, (&mut score, &mut own), &say);
         assert_eq!(lines, vec!["key Cl 2 major"]);
+    }
+
+    #[test]
+    fn a_cut_c_over_a_system_with_a_breve_is_four_two() {
+        // the cut C on one staff; a breve rest in the system: two wholes to the bar, as editions
+        // of old music bar it. With no breve the sign is 2/2 as ever
+        let staves = [staff(0.0)];
+        let names: Vec<String> = ["V"].map(String::from).to_vec();
+        let g = |code: u32, x: f64| Glyph {
+            code,
+            x0: x,
+            x1: x + 8.0,
+            y: 20.0,
+            size: 10.0,
+        };
+        let edges = [0.0, 200.0];
+        let none = BTreeMap::new();
+        let was = Before {
+            score: (4, 4),
+            staves: &none,
+            signs: &BTreeMap::new(),
+            every: false,
+            top: "V",
+        };
+        let plain = vec![vec![g(smufl::CUT, 30.0), g(0xE0A2, 80.0)]];
+        let t = read(&seen(&plain, &staves, &names, &edges), &was).unwrap();
+        assert_eq!((t.score[0], t.score_signs[0]), ((2, 2), Some("cut")));
+        let old = vec![vec![g(smufl::CUT, 30.0), g(0xE4E2, 80.0)]];
+        let t = read(&seen(&old, &staves, &names, &edges), &was).unwrap();
+        assert_eq!((t.score[0], t.score_signs[0]), ((4, 2), None));
+        assert_eq!(said(t.score[0], t.score_signs[0]), "4/2");
+        // a whole note and two half notes one after the other are a bar of two wholes; a whole
+        // note with a half note at its place and another after it is not
+        let more = vec![vec![
+            g(smufl::CUT, 30.0),
+            g(0xE0A2, 80.0),
+            g(0xE0A3, 120.0),
+            g(0xE0A3, 160.0),
+        ]];
+        let t = read(&seen(&more, &staves, &names, &edges), &was).unwrap();
+        assert_eq!(t.score[0], (4, 2));
+        let chord = vec![vec![
+            g(smufl::CUT, 30.0),
+            g(0xE0A2, 80.0),
+            g(0xE0A3, 81.0),
+            g(0xE0A3, 140.0),
+        ]];
+        let t = read(&seen(&chord, &staves, &names, &edges), &was).unwrap();
+        assert_eq!(t.score[0], (2, 2));
     }
 
     #[test]
