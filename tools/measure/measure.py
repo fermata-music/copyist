@@ -401,7 +401,9 @@ def align(kbars, rbars, ks, rs):
         if a and b and best[a][b] == best[a - 1][b - 1] + like(a - 1, b - 1):
             out.append((a - 1, b - 1))
             a, b = a - 1, b - 1
-        elif a and best[a][b] == best[a - 1][b] + gap:
+        # (with no bar of the reading left, the key's bar stands alone whatever the sums say:
+        # they are floats, and a tie may not compare equal)
+        elif a and (not b or best[a][b] == best[a - 1][b] + gap):
             out.append((a - 1, None))
             a -= 1
         else:

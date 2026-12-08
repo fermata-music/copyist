@@ -50,6 +50,10 @@ ordinary songs it never saw, each weighted by its staff bars:
 - On 17 real library PDFs with their own MusicXML (Dorico, capella, web exports) it does worse:
   two are refused and one capella score reads a bar too many, which puts its later bars out of
   line. Of the other 14, 99.6% of the bars read are right.
+- On 102 choral editions drawn from CPDL by the program that wrote them (Sibelius, MuseScore,
+  Finale, capella, LilyPond, Dorico, Encore, NoteWorthy), each with its editor's own MusicXML as
+  the key, it does much worse: 43 are refused, and of the bars it gives as read in the rest 91%
+  are the key's. Some of that is the keys, which are not always the score the PDF was made from.
 - In a real library of about 2,800 PDFs, most are scans, which it says and stops. Of the 655 a
   program wrote, 583 give a score; `docs/quality.md` lists why the other 72 do not.
 - A typical song read for review raises 0 to 2 questions.
