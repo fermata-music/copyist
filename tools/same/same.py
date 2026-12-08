@@ -34,7 +34,8 @@ What is compared:
             of its own when it is used (a `known exception`): the check is SAME with it, saying so.
 
 GOLDEN holds:
-  sets.tsv            a line a set: its name, its folder (GENDIR: pdf/, back/, set.tsv), and
+  sets.tsv            a line a set: its name, its folder (GENDIR: pdf/, back/, set.tsv; from
+                      GOLDEN where it is not written from the root, as `../sets/gen`), and
                       `work` (the working set: it is scored), `open` (a set that may be
                       opened and tuned on but is not scored here: its readings are compared
                       by hash, and the laws name its failures with their reasons) or `kept`
@@ -93,7 +94,13 @@ def differ(name, want, got, said):
 
 
 def sets(golden):
-    return [l.split("\t") for l in lines_of(os.path.join(golden, "sets.tsv"))]
+    """Each set's name, folder and kind. A folder not written from the root is taken from GOLDEN,
+    so golden and its sets move together (`../sets/gen`)."""
+    out = []
+    for l in lines_of(os.path.join(golden, "sets.tsv")):
+        name, folder, kind = l.split("\t")
+        out.append([name, os.path.normpath(os.path.join(golden, folder)), kind])
+    return out
 
 
 def tests(golden, work, freeze, said):

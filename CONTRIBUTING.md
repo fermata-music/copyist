@@ -56,6 +56,33 @@ or tools only. A change to `crates/` waits for the check.
 
 - **Kept back means never looked into.** Only counts and file names are read from a kept-back
   set; a fault found there is described, not fixed against it.
+- **Three kinds of set, three uses.**
+  - *Worked on* (`work`, `open`: the working set, `realopen`, `cpdl`): opened, studied, tuned
+    on. Its figure says the work was done, not that it holds elsewhere.
+  - *Kept back* (`kept`: `held`, `fresh`, `fresh2`, `realheld`, `cpdlheld`): scored to confirm a
+    finished change, by `python tools/measure/held.py GOLDEN SET` and no other way. It wants a
+    committed tree, scores a commit once, prints counts (the set's, each program's, each score's
+    by name), deletes the readings it made, and writes a line in the corpus's `ledger.tsv`. The
+    ledger is part of the number: a set scored ten times is worn, and says so.
+  - *Fresh*: when a kept-back set is worn, or a target is claimed, a new one is drawn (for CPDL,
+    the same draw with the next seed) and scored once. The worn set is then opened and joins the
+    sets worked on.
+- **Two corpora, two goldens.** The sets worked on and their golden are one private repository
+  (`copyist-corpus`); the kept-back sets, their keys, their frozen readings and the ledger are
+  another (`copyist-heldout`), which a session that works on the reader does not need and should
+  not have checked out. `GOLDEN` in the steps above is each in turn: `same.py` and `against.py`
+  are run on both before a merge, `held.py` on the second alone. A kept-back set that is opened
+  moves from the second to the first, on a day `docs/quality.md` records, after the set that
+  replaces it has been drawn and scored once; it never goes back.
+- **What guards a kept-back set**: its folder holds a file `KEPT`, and with it `measure.py score`
+  writes no table that names a bar's notes or marks; `same.py` and `against.py` compare its
+  readings by hash and print names and counts. Nothing stops a person or an agent opening a PDF
+  or a frozen reading: that is a rule, kept by not doing it, and by saying so when it happens.
+- **A key is not always the truth.** The CPDL sets' keys are editors' exports. A score whose key
+  counts other staves or bars than the PDF prints is left out of the figure by rule (the scorer
+  says `misaligned`), not by looking; a key found wrong in an open set is recorded in
+  `docs/quality.md` with how it was told, and the same rule is then applied blind to the
+  kept-back set.
 - **A set should be what people bring.** The generated sets are all MuseScore 4's engraving of
   songs for voice and piano. The sets of other people's PDFs (`cpdl`, `realopen`, `realheld`) are
   there for the other programs and the other music, in the proportions a real library has them
