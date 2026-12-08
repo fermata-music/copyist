@@ -1714,6 +1714,50 @@ impl Page {
                 _ => rows.push((y, vec![(l.x0, l.x1)])),
             }
         }
+        // the staves across the page first, from its long rows alone: a short staff set beside
+        // one (an incipit, the source's clef and first notes before the first system) has its
+        // lines at heights of their own, between the staff's, and with them in the rows no five
+        // are evenly spaced. Then the rest as they come (a short last system), but none that
+        // stands at the height of a staff already found: that is the short staff beside it
+        let extent = |xs: &[(f64, f64)]| {
+            xs.iter().map(|x| x.1).fold(f64::MIN, f64::max)
+                - xs.iter().map(|x| x.0).fold(f64::MAX, f64::min)
+        };
+        let longest = rows.iter().map(|r| extent(&r.1)).fold(0.0, f64::max);
+        let (long_rows, short_rows): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|r| extent(&r.1) >= 0.5 * longest);
+        let mut out = self.staves_of_rows(&long_rows);
+        let mut left_over = Vec::new();
+        let mut used = vec![false; long_rows.len()];
+        // (the long rows no staff took go on with the short ones)
+        for st in &out {
+            for (k, r) in long_rows.iter().enumerate() {
+                used[k] |= st.lines.contains(&r.0);
+            }
+        }
+        left_over.extend(
+            long_rows
+                .iter()
+                .zip(&used)
+                .filter(|(_, u)| !**u)
+                .map(|(r, _)| r.clone()),
+        );
+        left_over.extend(short_rows);
+        left_over.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let more = self.staves_of_rows(&left_over);
+        let beside = |st: &Staff| {
+            out.iter()
+                .any(|o: &Staff| st.top() <= o.bottom() && o.top() <= st.bottom())
+        };
+        let more: Vec<Staff> = more.into_iter().filter(|st| !beside(st)).collect();
+        out.extend(more);
+        out.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        out
+    }
+
+    /// The five-line staves among rows of long lines (each a height and its pieces' ends).
+    fn staves_of_rows(&self, rows: &[(f64, Vec<(f64, f64)>)]) -> Vec<Staff> {
         let mut out = Vec::new();
         let mut i = 0;
         while i + 5 <= rows.len() {
