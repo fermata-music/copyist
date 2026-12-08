@@ -26,17 +26,16 @@ and are kept outside the repository, so this check cannot run in CI: whoever mer
 frozen readings ("golden") are what the reader at `main` gives, always: `same.py` at `main` says
 SAME. A merge that would leave it DIFFERENT is not pushed until golden is frozen again for it.
 
+`GOLDEN` below is the golden of the sets worked on. The kept-back sets have no part in these
+steps: they are scored by `held.py` alone, when a body of work is finished (see the sets).
+
 1. **Before**: `python tools/same/same.py GOLDEN` at `main` says SAME. If it does not, `main` has
    moved without its check: find the merge that did it and settle that first.
 2. **The change alone, against main**: build main's reader in a worktree, then in the change's
    tree `python tools/same/against.py GOLDEN MAIN_READER`. It names every reading that differs
    and gives the counts both ways. Several pull requests are each read alone, then all together.
 3. **Every reading that differs is accounted for**:
-   - in the working set or an open set, by looking at it: the bar, before and after, against the
-     key;
-   - in a kept-back set, by its counts alone. A kept-back bar that goes wrong, or from unread to
-     wrong, is reproduced on the working set or in a test before anything is looked at; where it
-     cannot be, the merge says so, with the counts.
+   - by looking at it: the bar, before and after, against the key.
    - A bar that was right and is now wrong stops the merge. A bar that was unread and is now
      wrong is worse than it looks: an unread bar says so, a wrong one does not.
 4. **The PDFs the change was made for are added to a set** (an open one: they have been tuned
@@ -60,7 +59,11 @@ or tools only. A change to `crates/` waits for the check.
   - *Worked on* (`work`, `open`: the working set, `realopen`, `cpdl`): opened, studied, tuned
     on. Its figure says the work was done, not that it holds elsewhere.
   - *Kept back* (`kept`: `held`, `fresh`, `fresh2`, `realheld`, `cpdlheld`): scored to confirm a
-    finished change, by `python tools/measure/held.py GOLDEN SET` and no other way. It wants a
+    finished body of work (not every merge: every look at a kept-back set is a line in its
+    ledger, and a set has ten), by `python tools/measure/held.py GOLDEN SET` and no other way.
+    It sets each score's counts beside the scoring before: a score with more wrong bars than it
+    had is reproduced on a set that may be looked into, or in a test, before the work is called
+    sound; where it cannot be, the day's entry says so, with the counts. It wants a
     committed tree, scores a commit once, prints counts (the set's, each program's, each score's
     by name), deletes the readings it made, and writes a line in the corpus's `ledger.tsv`. The
     ledger is part of the number: a set scored ten times is worn, and says so.
@@ -74,13 +77,12 @@ or tools only. A change to `crates/` waits for the check.
 - **Two corpora, two goldens.** The sets worked on and their golden are one private repository
   (`copyist-corpus`); the kept-back sets, their keys, their frozen readings and the ledger are
   another (`copyist-heldout`), which a session that works on the reader does not need and should
-  not have checked out. `GOLDEN` in the steps above is each in turn: `same.py` and `against.py`
-  are run on both before a merge, `held.py` on the second alone. A kept-back set that is opened
+  not have checked out. `same.py` and `against.py` are run on the first, `held.py` on the second, whose
+  `golden/sets.tsv` names its sets: it keeps no frozen readings to compare. A kept-back set that is opened
   moves from the second to the first, on a day `docs/quality.md` records, after the set that
   replaces it has been drawn and scored once; it never goes back.
 - **What guards a kept-back set**: its folder holds a file `KEPT`, and with it `measure.py score`
-  writes no table that names a bar's notes or marks; `same.py` and `against.py` compare its
-  readings by hash and print names and counts. Nothing stops a person or an agent opening a PDF
+  writes no table that names a bar's notes or marks. Nothing stops a person or an agent opening a PDF
   or a frozen reading: that is a rule, kept by not doing it, and by saying so when it happens.
 - **A key is not always the truth.** The CPDL sets' keys are editors' exports. A score whose key
   counts other staves or bars than the PDF prints is left out of the figure by rule (the scorer

@@ -16,6 +16,9 @@ looked into it and it has not been scored so often that the work has bent to it.
   - every scoring is a line in GOLDEN/../ledger.tsv (when, the commit, the set, the counts), and
     the ledger is printed with the result: how often the set has been scored is part of the number.
     After WORN scorings (10) it says the set is worn: draw a new one, and let this one be opened.
+  - each score's counts are kept in the ledger too, and printed beside those of the scoring
+    before: a score whose wrong bars are more than they were is named, and is to be reproduced
+    on a set that may be looked into before the change is called sound.
 
 `measure.py score` writes no bar's notes for a set whose folder holds a file `KEPT` whoever
 calls it, and same.py compares a kept-back set's readings by their hashes alone.
@@ -44,7 +47,7 @@ def show_ledger(path, only=None):
     lines = [l for l in lines if only is None or l[2] == only]
     if not lines:
         print("  (never scored)")
-    for when, commit, name, all_, _ in lines:
+    for when, commit, name, all_, *_ in lines:
         c = json.loads(all_)
         given = c["right"] + c["wrong"]
         pct = f"{100 * c['right'] / given:.2f}%" if given else "-"
@@ -103,10 +106,22 @@ def main():
         print(f"  {who:11} {c['scores']:6} {c['refused scores']:7} {c['right']:6} {c['wrong']:6} {c['unread']:6} {c['lost']:6}  "
               + (f"{100 * c['right'] / given:.2f}%" if given else "-"))
     print("  each score (right, wrong, unread, lost): " + "; ".join(f"{r[0]} {' '.join(r[3:7])}" for r in rows))
+    each = {r[0]: [int(v) for v in r[3:7]] for r in rows}
+    before = [l.split("\t") for l in same.lines_of(ledger)]
+    before = [json.loads(l[5]) for l in before if l[2] == name and len(l) > 5]
+    if before:
+        was = before[-1]
+        moved = [f"{i} {' '.join(map(str, was[i]))} -> {' '.join(map(str, n))}" for i, n in each.items() if i in was and was[i] != n]
+        worse = [i for i, n in each.items() if i in was and n[1] > was[i][1]]
+        print("  moved since the scoring before: " + ("; ".join(moved) or "none"))
+        print("  MORE WRONG BARS THAN BEFORE in: " + ", ".join(worse) if worse else "  no score has more wrong bars than before")
+    else:
+        print("  (no scoring before this one kept each score's counts: nothing to set these beside)")
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
     with open(ledger, "a", encoding="utf-8", newline="\n") as o:
         o.write("\t".join([when, commit, name, json.dumps(by["all"], sort_keys=True),
-                           json.dumps({k: v for k, v in by.items() if k != "all"}, sort_keys=True)]) + "\n")
+                           json.dumps({k: v for k, v in by.items() if k != "all"}, sort_keys=True),
+                           json.dumps(each, sort_keys=True)]) + "\n")
     print(f"the ledger ({ledger}), {name}:")
     n = show_ledger(ledger, name)
     if n >= WORN:
