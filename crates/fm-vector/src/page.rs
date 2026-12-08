@@ -370,7 +370,7 @@ fn signature(path: &BezPath) -> u64 {
 /// noteheads of a known shape (its codes renumbered, with no Unicode), a font whose codes name
 /// other bytes than its outlines are (the Unicode of another font's encoding), and, beside such
 /// a font, a companion most of whose glyphs are known.
-fn shape_roles(by_font: &HashMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
+fn shape_roles(by_font: &BTreeMap<u128, Vec<&Drawn>>, out: &mut Fonts) {
     let mut companions = Vec::new();
     for (&key, gs) in by_font {
         if key == TYPE3 {
@@ -441,7 +441,8 @@ type Fonts = HashMap<u128, (Role, Decoding)>;
 /// The legacy music fonts among the fonts drawn with (`legacy.rs`): by name, or, for a font with
 /// no name to go by, by what it sets.
 fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
-    let mut by_font: HashMap<u128, Vec<&Drawn>> = HashMap::new();
+    // (in the order of their keys: a PDF read twice is read the same)
+    let mut by_font: BTreeMap<u128, Vec<&Drawn>> = BTreeMap::new();
     let mut names: HashMap<u128, &str> = HashMap::new();
     for d in devs {
         for g in d.drawn.iter().filter(|g| g.named.is_none()) {
@@ -483,6 +484,7 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
     };
     // the music fonts first: their decoding is the companions' too
     let mut doc_decoding = None;
+    let mut doc_heads = 0;
     let mut doc_family = Family::Either;
     let mut doc_capella = false;
     for (&key, gs) in &by_font {
@@ -538,8 +540,13 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
         if let Some(f) = family {
             if n > 0 {
                 out.insert(key, (Role::Main(f), best));
-                doc_decoding = Some(best);
-                doc_family = f;
+                // (the document's decoding and family are those of the font that sets the most
+                // noteheads: its companions are read as that font's)
+                if n > doc_heads {
+                    doc_heads = n;
+                    doc_decoding = Some(best);
+                    doc_family = f;
+                }
                 doc_capella |= f == Family::Capella;
             }
         }
