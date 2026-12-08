@@ -86,20 +86,32 @@ fn printed(s: &Seen, i: usize, lo: f64, hi: f64) -> Option<Res<(Time, Sign)>> {
     (!ts.is_empty()).then(|| {
         time_of(&ts).map(|t| match sign {
             // the C and the cut C of old music say the beat, and its editions bar two wholes
-            // under either: no bar of 4/4 or 2/2 holds a breve, so where the system has one (a
-            // note, or a rest) the sign is 4/2, and written so
-            Some(_) if has_breve(s) => ((4, 2), None),
+            // under either: no bar of 4/4 or 2/2 holds a breve or two whole notes one after the
+            // other, so where the system has such a bar the sign is 4/2, and written so
+            Some(_) if holds_two_wholes(s) => ((4, 2), None),
             _ => (t, sign),
         })
     })
 }
 
-/// Whether a system has a breve: a note, or a rest.
-fn has_breve(s: &Seen) -> bool {
-    s.staff_glyphs
-        .iter()
-        .flatten()
-        .any(|g| g.code == 0xE0A0 || g.code == 0xE4E2)
+/// Whether a system has a bar of two wholes: a breve (a note, or a rest), or on one staff two
+/// whole notes one after the other between two barlines.
+fn holds_two_wholes(s: &Seen) -> bool {
+    let breve = |g: &Glyph| g.code == 0xE0A0 || g.code == 0xE4E2;
+    if s.staff_glyphs.iter().flatten().any(breve) {
+        return true;
+    }
+    s.staff_glyphs.iter().any(|gs| {
+        s.edges.windows(2).any(|e| {
+            let mut xs: Vec<f64> = gs
+                .iter()
+                .filter(|g| g.code == 0xE0A2 && e[0] < g.x0 && g.x0 < e[1])
+                .map(|g| g.x0)
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            xs.windows(2).any(|w| w[1] - w[0] > 1.5 * s.sp)
+        })
+    })
 }
 
 /// Each staff's time through a system. A signature at the system's start stands before its first

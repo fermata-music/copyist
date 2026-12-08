@@ -293,7 +293,87 @@ fn prefatory_end(
     (!barred && !clef_before).then_some(cut)
 }
 
-/// The clef a staff's first note is read in: the last clef before the system's first note or
+/// The voices' ranges where an edition sets them after the clef and the signatures: on every
+/// staff of the piece's first system, small noteheads with no stem, all at one place across the
+/// staves, before the system's first note or rest of full size. Each staff's, to leave out. A
+/// grace note has a stem, and a cue's notes do not stand at one place on every staff.
+fn ranges_after_signatures(pg: &Page, staff_glyphs: &[Vec<Glyph>], sp: f64) -> Vec<Vec<Glyph>> {
+    let none = vec![Vec::new(); staff_glyphs.len()];
+    if pg.size <= 0.0 {
+        return none;
+    }
+    let full = |g: &Glyph| g.size >= 0.8 * pg.size;
+    let first = staff_glyphs
+        .iter()
+        .flatten()
+        .filter(|g| full(g) && (smufl::head(g.code).is_some() || smufl::rest(g.code).is_some()))
+        .map(|g| g.x0)
+        .fold(f64::MAX, f64::min);
+    let stemmed = |h: &Glyph| {
+        pg.vlines.iter().any(|v| {
+            v.y1 - v.y0 > 2.0 * sp
+                && h.x0 - 0.2 * sp <= v.x
+                && v.x <= h.x1 + 0.2 * sp
+                && v.y0 - 0.3 * sp <= h.y
+                && h.y <= v.y1 + 0.3 * sp
+        })
+    };
+    let small: Vec<Vec<Glyph>> = staff_glyphs
+        .iter()
+        .map(|gs| {
+            gs.iter()
+                .filter(|g| smufl::head(g.code).is_some() && !full(g) && g.x1 < first)
+                .copied()
+                .collect()
+        })
+        .collect();
+    let xs: Vec<f64> = small.iter().flatten().map(|g| g.x0).collect();
+    let (lo, hi) = xs
+        .iter()
+        .fold((f64::MAX, f64::MIN), |a, &x| (a.0.min(x), a.1.max(x)));
+    let column = small.iter().all(|gs| !gs.is_empty()) && hi - lo < 1.5 * sp;
+    if column && !small.iter().flatten().any(stemmed) {
+        small
+    } else {
+        none
+    }
+}
+
+/// The score's systems, where a PDF binds the score with its parts after it, and the page the
+/// parts start on. The parts say the score's music again on fewer staves: after the last system
+/// with all the score's staves, a system that is the first on its page and opens as a piece does
+/// (a clef and a time signature before its first note) starts them, where what follows it is at
+/// least as many systems as the score has (one part alone, or a last movement for fewer voices,
+/// is shorter than the score and stays).
+fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Option<usize>) {
+    let most = systems.iter().map(|s| s.staves.len()).max().unwrap_or(0);
+    let Some(last_full) = systems.iter().rposition(|s| s.staves.len() == most) else {
+        return (systems, None);
+    };
+    if most < 2 {
+        return (systems, None);
+    }
+    let opens = |s: &System| {
+        let st = &s.staves[0];
+        let (sp, upto) = (st.sp(), st.left + 0.25 * (st.right - st.left));
+        let on = |g: &&Glyph| g.x0 < upto && st.top() - sp < g.y && g.y < st.bottom() + sp;
+        let gs = || pages[s.page].glyphs.iter().filter(on);
+        gs().any(|g| smufl::is_time(g.code)) && gs().any(|g| clef_of(g, st).is_some())
+    };
+    let start = (last_full + 1..systems.len()).find(|&k| {
+        systems[k - 1].page != systems[k].page
+            && systems.len() - k >= last_full + 1
+            && opens(&systems[k])
+    });
+    match start {
+        Some(k) => {
+            let page = systems[k].page;
+            (systems.into_iter().take(k).collect(), Some(page))
+        }
+        None => (systems, None),
+    }
+}
+
 /// rest (a clef changed at once is set after the staff's opening clef, before the first note).
 fn opening_clef(gs: &[Glyph], st: &Staff, first_event: f64) -> Option<&'static str> {
     gs.iter()
@@ -460,7 +540,7 @@ fn read_pass(
     max_unread: f64,
     twins: &crate::repeats::Twins,
 ) -> Result<Reading, Refusal> {
-    let systems = layout::systems(pages);
+    let (systems, parts_from) = score_without_parts(pages, layout::systems(pages));
     if systems.is_empty() {
         return Err(refuse("it has no staves drawn as lines: it is not a notation program's PDF (a scan, or a picture)"));
     }
@@ -547,6 +627,12 @@ fn read_pass(
     let mut first_unread: Option<(usize, usize)> = None;
     let mut done = String::new();
     let mut notices = Vec::new();
+    if let Some(page) = parts_from {
+        notices.push(format!(
+            "left out: the parts bound after the score (from page {})",
+            page + 1
+        ));
+    }
     let mut total_bars = 0;
     let last_system = systems.len() - 1;
     for (si, sys) in systems.iter().enumerate() {
@@ -2014,6 +2100,12 @@ fn read_system(
             gs.retain(|g| (g.x0 + g.x1) / 2.0 >= cut);
         }
         left = cut;
+    }
+    if first_piece {
+        let ranges = ranges_after_signatures(pg, &staff_glyphs, sp);
+        for (gs, out) in staff_glyphs.iter_mut().zip(&ranges) {
+            gs.retain(|g| !out.contains(g));
+        }
     }
     // a note between two staves is the staff's whose ledger lines reach it (halfway is only a
     // guess): it goes there with its accidentals and dots

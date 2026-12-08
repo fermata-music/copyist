@@ -905,6 +905,7 @@ impl Collect {
         if !self.eights.is_empty() {
             self.clefs_with_8(true);
         }
+        self.clefs_with_a_digit_8();
     }
 
     /// LilyPond sets a metronome mark's note with the staff's own notehead (and a stem, a flag
@@ -957,6 +958,39 @@ impl Collect {
             .into_iter()
             .max_by_key(|&(s, n)| (n, s))
             .map_or(0.0, |(s, _)| s as f64 / 4.0)
+    }
+
+    /// A music font's own small 8, centred under or over a clef: the clef an octave off, as
+    /// capella sets a tenor's (its 8 is the digit it sets a tuplet's number with). The clef is
+    /// made the one SMuFL has for it and the digit taken away. A time signature's 8 stands
+    /// after the clef, not under it.
+    fn clefs_with_a_digit_8(&mut self) {
+        const EIGHTS: [u32; 3] = [0xE888, 0xE088, 0xED18];
+        let mut taken = Vec::new();
+        for k in 0..self.glyphs.len() {
+            let g = self.glyphs[k];
+            if smufl::clef(g.code).is_none() {
+                continue;
+            }
+            let sp = g.size / 4.0;
+            let mid = (g.x0 + g.x1) / 2.0;
+            let found = self.glyphs.iter().position(|d| {
+                EIGHTS.contains(&d.code)
+                    && d.x1 - d.x0 < g.x1 - g.x0
+                    && ((d.x0 + d.x1) / 2.0 - mid).abs() < 0.8 * sp
+                    && lilypond::clef_with_8(g.code, (d.y - g.y) / sp).is_some()
+            });
+            if let Some(d) = found {
+                let below = (self.glyphs[d].y - g.y) / sp;
+                self.glyphs[k].code = lilypond::clef_with_8(g.code, below).unwrap_or(g.code);
+                taken.push(d);
+            }
+        }
+        taken.sort_unstable();
+        taken.dedup();
+        for d in taken.into_iter().rev() {
+            self.glyphs.remove(d);
+        }
     }
 
     /// LilyPond sets the 8 of a clef an octave off (a tenor's treble clef) as a letter of the
@@ -1915,6 +1949,30 @@ mod tests {
         let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
         assert_eq!(codes, vec![0xE052, 0xE050]);
         assert_eq!(dev.letters.len(), 1);
+    }
+
+    #[test]
+    fn a_music_font_s_digit_8_under_a_clef_is_the_clef_s() {
+        // capella: a treble clef on the line at 189.4 (a space is 4.2) and its font's small 8
+        // centred under it; a clef with none; an 8 of a time signature after a clef, not under
+        let mut dev = Collect::default();
+        let g = |code: u32, x0: f64, x1: f64, y: f64| Glyph {
+            code,
+            x0,
+            x1,
+            y,
+            size: 16.8,
+        };
+        dev.glyphs.extend([
+            g(0xE050, 96.2, 106.6, 189.4),
+            g(0xE888, 98.3, 103.9, 202.4),
+            g(0xE050, 96.2, 106.6, 97.1),
+            g(0xE050, 96.2, 106.6, 289.4),
+            g(0xE088, 115.0, 120.0, 293.0),
+        ]);
+        dev.clefs_with_a_digit_8();
+        let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
+        assert_eq!(codes, vec![0xE052, 0xE050, 0xE050, 0xE088]);
     }
 
     #[test]
