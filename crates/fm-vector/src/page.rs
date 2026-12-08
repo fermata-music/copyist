@@ -1321,6 +1321,16 @@ impl Collect {
     }
 
     fn into_page(mut self, width: f64) -> Page {
+        // a clef, a key's or a time's sign set twice at one place (capella sets a small staff's so)
+        // is one sign. A notehead set twice is two voices' on one note
+        let mut seen: BTreeSet<(u32, i64, i64, i64)> = BTreeSet::new();
+        let at = |v: f64| (v * 20.0).round() as i64;
+        self.glyphs.retain(|g| {
+            let sign = smufl::accidental(g.code).is_some()
+                || smufl::clef(g.code).is_some()
+                || smufl::is_time(g.code);
+            !sign || seen.insert((g.code, at(g.x0), at(g.y), at(g.size)))
+        });
         let stems = with_upright_fills(self.vlines.clone(), self.vfills.clone());
         let shape_heads = shape_heads_as_plain(&mut self.glyphs, &stems);
         let mut counts: HashMap<i64, usize> = HashMap::new();

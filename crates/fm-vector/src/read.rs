@@ -1550,6 +1550,18 @@ fn full_height_lines(pg: &Page, staves: &[Staff], sp: f64, left: f64, right: f64
     }) {
         by_x.entry((v.x * 10.0).round() as i64).or_default().push(v);
     }
+    // (a small staff's piece of a barline may be drawn a tenth of a point off the others')
+    let mut merged: BTreeMap<i64, Vec<&crate::page::VLine>> = BTreeMap::new();
+    let mut last: Option<i64> = None;
+    for (x, vs) in by_x {
+        let at = match last {
+            Some(l) if x - l <= 2 => l,
+            _ => x,
+        };
+        merged.entry(at).or_default().extend(vs);
+        last = Some(at);
+    }
+    let by_x = merged;
     // (a stem has its notehead at it: stems of one length on every staff at one place, each
     // from its staff's top line to the bottom one, are a chord's)
     let stem = |v: &crate::page::VLine| {
