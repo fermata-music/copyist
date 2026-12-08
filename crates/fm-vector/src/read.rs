@@ -362,7 +362,7 @@ fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Op
     };
     let start = (last_full + 1..systems.len()).find(|&k| {
         systems[k - 1].page != systems[k].page
-            && systems.len() - k >= last_full + 1
+            && systems.len() - k > last_full
             && opens(&systems[k])
     });
     match start {
