@@ -1,0 +1,76 @@
+# A release of the .fmn language: on a `v*` tag, the `fmn` compiler for five targets, their
+# SHA256SUMS, and the format's spec (`format.md`, docs/transcribing.md from "The format" on).
+# Programs that ship `fmn` (the scan-to-score skill) pin a release and check its sums.
+# workflow_dispatch builds the same assets as an artifact of the run, with no release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      # every tool pinned, never "latest"
+      ZIG_VERSION: "0.13.0"
+      ZIGBUILD_VERSION: "0.24.1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: >-
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu
+      - run: pip install "ziglang==${ZIG_VERSION}"
+      - run: cargo install --locked "cargo-zigbuild@${ZIGBUILD_VERSION}"
+      - name: the tag is the workspace's version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print([p for p in json.load(sys.stdin)["packages"] if p["name"]=="fmn"][0]["version"])')
+          test "v$v" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} but fmn is $v"; exit 1; }
+      - name: build
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu; do
+            cargo zigbuild --profile dist --locked -p fmn --target "$t"
+            ext=""; [ "$t" = x86_64-pc-windows-gnu ] && ext=".exe"
+            cp "target/$t/dist/fmn$ext" "dist/fmn-$t$ext"
+          done
+          ./dist/fmn-x86_64-unknown-linux-musl --version
+          awk '/^## The format/{f=1} f' docs/transcribing.md > dist/format.md
+          test -s dist/format.md
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fmn
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fmn
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          if gh release view "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* -R "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* -R "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes "fmn, the .fmn compiler, for five targets; SHA256SUMS; the format's spec (format.md)."
+          fi

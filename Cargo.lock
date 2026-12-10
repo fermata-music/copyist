@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "fm-score"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "readback",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "fm-transcribe"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "fm-score",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "fm-vector"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fm-transcribe",
  "hayro-font",
@@ -161,6 +161,13 @@ dependencies = [
  "hayro-syntax",
  "readback",
  "serde",
+]
+
+[[package]]
+name = "fmn"
+version = "0.2.0"
+dependencies = [
+ "fm-transcribe",
 ]
 
 [[package]]
@@ -427,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "readback"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "roxmltree",
 ]
