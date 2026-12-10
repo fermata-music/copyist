@@ -358,6 +358,17 @@ figure, below.
   readings are the same files, `cpdl`'s are new. The golden before is kept beside it as
   `before-noclef-2026-12-08`.
 
+### 10 Dec: `fmn`, the compiler's command line, released (0.2.0); golden gained 2 test texts
+
+`crates/fmn` puts the compiler behind a command line of its own (`fmn SCORE.fmn [--out F]
+[--check]`, `--version`), and a release workflow builds it on a `v*` tag for five targets with
+`SHA256SUMS` and the format's spec as `format.md`: what the scan-to-score skill pins, so the
+language has one owner. No reading changed (`same.py`: every set's readings and the working
+set's scores the same files). The tests of the new CLI compile 2 texts of their own, added to
+golden's tests record (376 records; the texts compiled 715 to 717); no old line changed. The
+golden before is kept beside it as `before-fmn-2026-12-10`. The working set stays at 99.80%
+right, 103 wrong of 50,673.
+
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
