@@ -1,0 +1,17 @@
+[package]
+name = "fmn"
+description = "The .fmn compiler's command line: compiles a score written as text (docs/transcribing.md) to MusicXML, or says which bar it refuses and why."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords = ["music", "musicxml", "notation", "compiler", "cli"]
+categories = ["multimedia::audio", "compilers", "command-line-utilities"]
+publish = false
+
+[dependencies]
+fm-transcribe.workspace = true
+
+[lints]
+workspace = true
