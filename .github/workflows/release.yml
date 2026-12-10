@@ -39,9 +39,9 @@ jobs:
           set -euo pipefail
           mkdir dist
           for t in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-pc-windows-gnu; do
-            cargo zigbuild --release --locked -p fmn --target "$t"
+            cargo zigbuild --profile dist --locked -p fmn --target "$t"
             ext=""; [ "$t" = x86_64-pc-windows-gnu ] && ext=".exe"
-            cp "target/$t/release/fmn$ext" "dist/fmn-$t$ext"
+            cp "target/$t/dist/fmn$ext" "dist/fmn-$t$ext"
           done
           ./dist/fmn-x86_64-unknown-linux-musl --version
           awk '/^## The format/{f=1} f' docs/transcribing.md > dist/format.md

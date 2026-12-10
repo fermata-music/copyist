@@ -37,3 +37,11 @@ needless_range_loop = "allow"
 [profile.dev.package."*"]
 # Reading a PDF's pages is slow at opt-level 0.
 opt-level = 2
+
+# The released `fmn` binaries (.github/workflows/release.yml): small, for a skill that ships five.
+[profile.dist]
+inherits = "release"
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
