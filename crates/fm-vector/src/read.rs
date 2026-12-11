@@ -363,7 +363,9 @@ fn ranges_after_signatures(pg: &Page, staff_glyphs: &[Vec<Glyph>], sp: f64) -> V
 /// with all the score's staves, a system that is the first on its page and opens as a piece does
 /// (a clef and a time signature before its first note) starts them, where what follows it is at
 /// least as many systems as the score has (one part alone, or a last movement for fewer voices,
-/// is shorter than the score and stays).
+/// is shorter than the score and stays), and the system before it ends the score with a final
+/// barline (a page that opens with a change of time, after a system with a passing extra staff, is
+/// the score going on).
 fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Option<usize>) {
     let most = systems.iter().map(|s| s.staves.len()).max().unwrap_or(0);
     let Some(last_full) = systems.iter().rposition(|s| s.staves.len() == most) else {
@@ -379,10 +381,22 @@ fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Op
         let gs = || pages[s.page].glyphs.iter().filter(on);
         gs().any(|g| smufl::is_time(g.code)) && gs().any(|g| clef_of(g, st).is_some())
     };
+    // a thick line at the right end of the system's top staff (a final barline's)
+    let ends = |s: &System| {
+        let st = &s.staves[0];
+        let sp = st.sp();
+        pages[s.page].vlines.iter().any(|v| {
+            v.w > 0.3 * sp
+                && (v.x - st.right).abs() < sp
+                && v.y0 < st.top() + 0.4 * sp
+                && v.y1 > st.bottom() - 0.4 * sp
+        })
+    };
     let start = (last_full + 1..systems.len()).find(|&k| {
         systems[k - 1].page != systems[k].page
             && systems.len() - k > last_full
             && opens(&systems[k])
+            && ends(&systems[k - 1])
     });
     match start {
         Some(k) => {
@@ -6913,5 +6927,43 @@ mod tests {
         assert!(head_passed_over(&pg, band, sides, &theirs));
         // (past the bar's side it is another bar's)
         assert!(!head_passed_over(&pg, band, (0.0, 15.0), &theirs));
+    }
+    #[test]
+    fn parts_after_a_score_start_after_its_final_barline() {
+        // a page of three staves, then a page of two that opens as a piece does (a clef and a
+        // time signature), and one more system of two
+        let opening = vec![glyph(0xE050, 2.0, 4.0, 13.0), glyph(0xE084, 6.0, 8.0, 12.0)];
+        let systems = || {
+            let sys = |page: usize, n: usize| System {
+                page,
+                staves: (0..n).map(|i| staff(10.0 + 10.0 * i as f64)).collect(),
+            };
+            vec![sys(0, 3), sys(1, 2), sys(1, 2)]
+        };
+        let thick = crate::page::VLine {
+            x: 99.7,
+            y0: 10.0,
+            y1: 34.0,
+            w: 0.5,
+        };
+        let pages = |end: Vec<crate::page::VLine>| {
+            vec![
+                Page {
+                    vlines: end,
+                    ..Page::default()
+                },
+                Page {
+                    glyphs: opening.clone(),
+                    ..Page::default()
+                },
+            ]
+        };
+        // the score ends with a final barline: what follows is the parts
+        let (score, from) = score_without_parts(&pages(vec![thick]), systems());
+        assert_eq!((score.len(), from), (1, Some(1)));
+        // a thin barline (the score going on, its time changed at the page's turn): all stays
+        let thin = crate::page::VLine { w: 0.1, ..thick };
+        let (score, from) = score_without_parts(&pages(vec![thin]), systems());
+        assert_eq!((score.len(), from), (3, None));
     }
 }
