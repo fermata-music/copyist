@@ -714,7 +714,11 @@ has words for one pass fewer than the numbers make, the reader writes the
 words' count in (each printed verse sung once, with a notice) unless words at
 the jump or where it returns name a verse or a time ("D.S., verse 1"), and a
 review's `repeat` question offers the other count, as `times=` too, so either
-answer stands.
+answer stands. fm-transcribe's test `synth` holds the rule to a generated
+category of such songs (`tests/synth/repeats.rs`: 2 to 5 verses, endings
+numbered for as many passes or one more, no jump, a D.S. or a D.C., a verse
+named at the jump or not), each judged, played, and its MusicXML read back;
+the example `synth_repeats` writes them as a set to engrave and read from PDF.
 
 **An ending drawn otherwise.** After its numbers, the `ending` line says
 how its bracket is drawn where the print does not follow the rule, on a
