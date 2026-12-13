@@ -34,7 +34,7 @@ mod tests;
 pub use checker::Checker;
 pub use fm_score::musicxml::is_chord_symbol;
 pub use fm_score::Q;
-pub use rewrite::{replace_bars, BarText};
+pub use rewrite::{replace_bars, BarText, BARLINE};
 
 /// What the compiler made, with what is worth saying about it.
 pub struct Compiled {
@@ -43,6 +43,74 @@ pub struct Compiled {
     pub notes: usize,
     pub syllables: usize,
     pub warnings: Vec<String>,
+}
+
+/// A repeat of a `.fmn` whose brackets' numbers and words disagree
+/// (`fm_score::sound::WordsDisagree`), its bars named by their labels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepeatWords {
+    /// The bar whose backward repeat it is, as its `bar` line names it.
+    pub bar: String,
+    /// The bar the D.S. or D.C. returns to, whose verses count the passes.
+    pub target: String,
+    /// The times the brackets' numbers have the repeat taken.
+    pub said: u32,
+    /// The times the words ask.
+    pub words: u32,
+    /// The jump: a D.S. (`true`) or a D.C.
+    pub dal_segno: bool,
+    /// The times the `.fmn` says, where it says them.
+    pub settled: Option<u32>,
+    /// The page names a verse at the jump or where it returns.
+    pub names_a_verse: bool,
+    /// The times judged likelier (`fm_score::sound::WordsDisagree::judged`).
+    pub judged: u32,
+}
+
+/// The repeats of a `.fmn` whose brackets' numbers and words disagree.
+pub fn repeats_the_words_count_otherwise(text: &str) -> Result<Vec<RepeatWords>> {
+    let (doc, _) = fmn::parse(text).map_err(refused)?;
+    let label = |i: usize| doc.bars[i].number.to_string();
+    Ok(fm_score::sound::repeats_the_words_count_otherwise(&doc)
+        .into_iter()
+        .map(|w| RepeatWords {
+            bar: label(w.bar),
+            target: label(w.target),
+            said: w.said,
+            words: w.words,
+            dal_segno: w.dal_segno,
+            settled: w.settled,
+            names_a_verse: w.names_a_verse,
+            judged: w.judged(),
+        })
+        .collect())
+}
+
+/// The `.fmn` with each repeat whose brackets' numbers and words disagree, and whose times it
+/// does not say, taken as often as judged likelier: its `barline` line says the times
+/// (`barline repeat-end times=2`) where the judgement is not the numbers'. With the repeats
+/// found, each as it now stands, for a person to be asked.
+pub fn settle_repeats_by_words(text: &str) -> Result<(String, Vec<RepeatWords>)> {
+    let found = repeats_the_words_count_otherwise(text)?;
+    let mut rewrite = Vec::new();
+    let mut out = Vec::new();
+    for mut w in found {
+        if w.settled.is_none() && w.judged != w.said {
+            rewrite.push(BarText {
+                staff: BARLINE.to_string(),
+                bar: w.bar.clone(),
+                fmn: format!("barline repeat-end times={}", w.judged),
+            });
+            w.settled = Some(w.judged);
+        }
+        out.push(w);
+    }
+    let text = if rewrite.is_empty() {
+        text.to_string()
+    } else {
+        replace_bars(text, &rewrite)?
+    };
+    Ok((text, out))
 }
 
 /// Compile `.fmn` text to MusicXML.

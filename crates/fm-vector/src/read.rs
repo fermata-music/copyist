@@ -1000,6 +1000,19 @@ fn read_pass(
     for u in &unread {
         notices.push(format!("not read, left as a rest: {}", u.why));
     }
+    // a repeat whose endings' numbers and words disagree: taken as judged likelier, said
+    if let Ok((settled, found)) = fm_transcribe::settle_repeats_by_words(&done) {
+        if settled != done && fm_transcribe::compile(&settled).is_ok() {
+            for w in found.iter().filter(|w| w.judged != w.said) {
+                notices.push(format!(
+                    "bar {}: the repeat is taken {} times, a verse of bar {} each time, not {} \
+                     as its endings are numbered",
+                    w.bar, w.judged, w.target, w.said
+                ));
+            }
+            done = settled;
+        }
+    }
     let compiled = fm_transcribe::compile(&done)
         .map_err(|e| refuse(format!("the score as read does not compile: {e:#}")))?;
     Ok(Reading {

@@ -6,13 +6,23 @@
 use anyhow::{bail, Result};
 
 /// One staff's lines for one bar: `staff` as the `.fmn` names it (`P.2`), `bar` the bar's label
-/// as its `bar` line has it, `fmn` the lines (`P.2: ...`, `P.2/2: ...`), one a voice.
+/// as its `bar` line has it, `fmn` the lines (`P.2: ...`, `P.2/2: ...`), one a voice. Or the bar's
+/// barline, `staff` [`BARLINE`] and `fmn` its `barline ...` line (a repeat's times said).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BarText {
     pub staff: String,
     pub bar: String,
     pub fmn: String,
+}
+
+/// The [`BarText::staff`] of a bar's `barline` line: no staff's name, which has no space and
+/// no word of the `.fmn`'s own (a staff is named by its part, `P`, `P.1`).
+pub const BARLINE: &str = "barline";
+
+/// Whether `line` is a `barline` line.
+fn is_barline(line: &str) -> bool {
+    line.split_whitespace().next() == Some(BARLINE)
 }
 
 /// Whether `line` is one of `staff`'s voice lines (`staff:` or `staff/2:`), not its words.
@@ -65,7 +75,14 @@ pub fn replace_bars(fmn: &str, rewrite: &[BarText]) -> Result<String> {
         if new.is_empty() {
             bail!("bar {}, {}: no lines to put in", r.bar, r.staff);
         }
-        if let Some(bad) = new.iter().find(|l| !is_voice_of(l, &r.staff)) {
+        let mine = |l: &str| {
+            if r.staff == BARLINE {
+                is_barline(l)
+            } else {
+                is_voice_of(l, &r.staff)
+            }
+        };
+        if let Some(bad) = new.iter().find(|l| !mine(l)) {
             bail!(
                 "bar {}, {}: {bad:?} is not a line of {}",
                 r.bar,
@@ -79,11 +96,13 @@ pub fn replace_bars(fmn: &str, rewrite: &[BarText]) -> Result<String> {
         let end = (start + 1..lines.len())
             .find(|&k| lines[k].starts_with("bar "))
             .unwrap_or(lines.len());
-        let own: Vec<usize> = (start + 1..end)
-            .filter(|&k| is_voice_of(&lines[k], &r.staff))
-            .collect();
+        let own: Vec<usize> = (start + 1..end).filter(|&k| mine(&lines[k])).collect();
         let at = match own.first() {
             Some(&k) => k,
+            // (a barline said where the bar said none: before its music)
+            None if r.staff == BARLINE => (start + 1..end)
+                .find(|&k| is_voice(&lines[k]))
+                .unwrap_or(start + 1),
             None => (start + 1..end)
                 .rev()
                 .find(|&k| is_voice(&lines[k]))
@@ -116,6 +135,24 @@ mod tests {
             bar: bar.into(),
             fmn: fmn.into(),
         }
+    }
+
+    #[test]
+    fn a_bars_barline_is_replaced_in_its_place_or_said_before_its_music() {
+        let said = SCORE.replace("bar 1\n", "bar 1\nbarline repeat-end\n");
+        let out = replace_bars(&said, &[bar(BARLINE, "1", "barline repeat-end times=3")]).unwrap();
+        assert!(
+            out.contains("bar 1\nbarline repeat-end times=3\nP.1:"),
+            "{out}"
+        );
+        crate::compile(&out).unwrap();
+        let out = replace_bars(SCORE, &[bar(BARLINE, "2", "barline final")]).unwrap();
+        assert!(
+            out.contains("bar 2 system\nbarline final\nP.1: R\n"),
+            "{out}"
+        );
+        // a staff's line is no barline
+        assert!(replace_bars(SCORE, &[bar(BARLINE, "1", "P.1: R")]).is_err());
     }
 
     #[test]

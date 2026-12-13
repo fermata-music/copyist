@@ -702,6 +702,20 @@ the third pass goes on to `ending 3`. As played: after a D.S. or D.C. the
 repeats are not taken again (the last ending of each is), up to the coda,
 whose own repeats are.
 
+**A repeat taken another number of times.** `barline repeat-end times=2`
+says how often the section is played (MusicXML's `<repeat times>`), where
+the rule's count is wrong: a song whose bar at the segno has three verses,
+with `ending 1,2` before `ending 3` and a D.S., sings verse 1, the "1, 2"
+ending, verse 2, the "3" ending, and verse 3 after the D.S. On the last pass
+a repeat takes, an ending group whose last ending's numbers are all still
+ahead plays that last ending, so `times=2` there goes on to `ending 3`. When a
+jump from a later ending returns into the section and the bar it returns to
+has words for one pass fewer than the numbers make, the reader writes the
+words' count in (each printed verse sung once, with a notice) unless words at
+the jump or where it returns name a verse or a time ("D.S., verse 1"), and a
+review's `repeat` question offers the other count, as `times=` too, so either
+answer stands.
+
 **An ending drawn otherwise.** After its numbers, the `ending` line says
 how its bracket is drawn where the print does not follow the rule, on a
 bar the bracket starts or ends in: `ending 1,2,3 "1.-3."` its printed text

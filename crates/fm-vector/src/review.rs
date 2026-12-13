@@ -57,7 +57,9 @@ pub struct Question {
     pub bars: Vec<String>,
     /// The staves it settles, as the `.fmn` names them.
     pub staves: Vec<String>,
-    /// `dot`, `tuplet`, `rest-or-longer`, `cross-staff`, `chord-voices`, `part`, `ink` (a read
+    /// `dot`, `tuplet`, `rest-or-longer`, `cross-staff`, `chord-voices`, `part`, `repeat` (a
+    /// repeat whose endings' numbers and words disagree, answered by its bar's `barline` line,
+    /// [`fm_transcribe::BARLINE`]), `ink` (a read
     /// bar whose printed stems, beams or flags its reading leaves unused) or `other`.
     pub kind: String,
     /// The question in plain words.
@@ -280,6 +282,20 @@ fn parts_of(fmn: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Bar `bar`'s `barline` line in `fmn`, as written.
+fn barline_of(fmn: &str, bar: &str) -> Option<String> {
+    let mut lines = fmn.lines().map(str::trim);
+    lines.find(|l| {
+        l.strip_prefix("bar ")
+            .and_then(|r| r.split_whitespace().next())
+            == Some(bar)
+    })?;
+    lines
+        .take_while(|l| !l.starts_with("bar "))
+        .find(|l| l.split_whitespace().next() == Some("barline"))
+        .map(str::to_string)
+}
+
 /// What a staff's bar is asked as.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Ask {
@@ -311,6 +327,118 @@ impl Build<'_> {
             (None, None) => Vec::new(),
         };
         (page, spot)
+    }
+
+    /// A question for each repeat whose brackets' numbers and words disagree
+    /// (`fm_transcribe::repeats_the_words_count_otherwise`): taken as often as the words ask,
+    /// or as the numbers say. Each answer is the repeat's bar's `barline` line; the reading
+    /// keeps the numbers' until a person says otherwise.
+    fn repeats(&self) -> Vec<Question> {
+        let fmn = &self.r.fmn;
+        let Ok(found) = fm_transcribe::repeats_the_words_count_otherwise(fmn) else {
+            return Vec::new();
+        };
+        found
+            .into_iter()
+            .filter_map(|w| {
+                // (the bar's barline as read, its times taken off: each answer says its own)
+                let bare: String = barline_of(fmn, &w.bar)?
+                    .split_whitespace()
+                    .filter(|t| !t.starts_with("times="))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let jump = if w.dal_segno { "D.S." } else { "D.C." };
+                let place = (self.r.places.iter())
+                    .filter(|((bar, _), _)| bar.to_string() == w.bar)
+                    .map(|(_, p)| p)
+                    .collect::<Vec<_>>();
+                let page = place.first().map_or(0, |p| p.page.saturating_sub(1));
+                let spot = place
+                    .iter()
+                    .filter(|p| p.page.saturating_sub(1) == page)
+                    .map(|p| [p.x0, p.y0, p.x1, p.y1])
+                    .reduce(|a, b| {
+                        [
+                            a[0].min(b[0]),
+                            a[1].min(b[1]),
+                            a[2].max(b[2]),
+                            a[3].max(b[3]),
+                        ]
+                    })
+                    .into_iter()
+                    .collect();
+                // (each answer says its times, but the numbers' where the reading says none,
+                // which is the bar as read)
+                let choice = |label: String, times: u32| Choice {
+                    label,
+                    rewrite: vec![BarText {
+                        staff: fm_transcribe::BARLINE.to_string(),
+                        bar: w.bar.clone(),
+                        fmn: match (times == w.said, w.settled) {
+                            (true, None) => bare.clone(),
+                            _ => format!("{bare} times={times}"),
+                        },
+                    }],
+                };
+                let by_words = choice(
+                    format!(
+                        "{} times, then the last ending and the {}: each verse sung once",
+                        w.words, jump
+                    ),
+                    w.words,
+                );
+                let by_numbers = choice(
+                    format!("{} times, as the endings are numbered", w.said),
+                    w.said,
+                );
+                // the reading's own first (what plays until a person says otherwise)
+                let choices = if w.settled.unwrap_or(w.said) == w.words {
+                    vec![by_words, by_numbers]
+                } else {
+                    vec![by_numbers, by_words]
+                };
+                let now = w.settled.unwrap_or(w.said);
+                let (target, verses) = (&w.target, w.words + 1);
+                let ask = if now == w.words {
+                    format!(
+                        "This repeat is played {now} times, so each of bar {target}'s {verses} \
+                         verses is sung once. As its endings are numbered it would be played {} \
+                         times, and the {jump} would bring bar {target} round once more with no \
+                         verse of its own. Which is right?",
+                        w.said
+                    )
+                } else {
+                    let because = if w.names_a_verse {
+                        format!(", as the page names the verse sung after the {jump}")
+                    } else {
+                        " as its endings are numbered".to_string()
+                    };
+                    format!(
+                        "This repeat is played {now} times{because}. Bar {target} has {verses} \
+                         verses: played {} times, then the {jump}, each would be sung once. \
+                         Which is right?",
+                        w.words
+                    )
+                };
+                Some(Question {
+                    id: format!("repeat-{}", w.bar),
+                    bar: w.bar.clone(),
+                    bars: vec![w.bar.clone()],
+                    staves: vec![fm_transcribe::BARLINE.to_string()],
+                    kind: "repeat".to_string(),
+                    ask,
+                    why: format!(
+                        "bar {}: the repeat is taken {} times as its endings are numbered; bar \
+                         {}'s verses ask {}",
+                        w.bar, w.said, w.target, w.words
+                    ),
+                    page,
+                    spot,
+                    choices,
+                    draft: Vec::new(),
+                })
+            })
+            .collect()
     }
 
     /// A staff's bar's question from its options: for an unread bar, a read bar's other
@@ -688,6 +816,8 @@ fn review_of(mut reading: Reading, sizes: Vec<[f64; 2]>) -> Review {
             questions.push(q);
         }
     }
+    // a repeat whose brackets' numbers and words disagree
+    questions.extend(b.repeats());
     // the read bars with other readings
     let mut latent = Vec::new();
     for ((bar, staff), s) in &seen {

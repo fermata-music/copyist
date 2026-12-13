@@ -971,6 +971,10 @@ pub struct BarFrame {
     pub tempo: Option<Tempo>,
     pub left: Option<&'static str>,
     pub right: Option<&'static str>,
+    /// The times the section a backward repeat at the bar's end closes is played, where it is
+    /// said (`barline repeat-end times=2`): a person's answer where the rule's would be wrong
+    /// (an ending "1, 2" whose words leave it once, `sound::repeat_times`). `None`: the rule's.
+    pub repeat_times: Option<u32>,
     /// A fermata over the bar's end barline, in every part (`barline fermata`,
     /// `barline fermata:inverted`): `upright` or `inverted`, over the first staff (on a
     /// second, inverted under it).
