@@ -1,0 +1,82 @@
+title: The Mill Road
+
+part V "Voice" voice
+part P "Piano" piano
+
+key 2 major
+time 3/4
+clef V treble
+clef P.1 treble
+clef P.2 bass
+
+bar 1 system
+V: d5/4 e5 g4
+V lyrics: red kites rise
+V lyrics2: soft rain falls
+V lyrics3: bright lamps glow
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 2
+V: e5/4 g4 a4
+V lyrics: over the long
+V lyrics2: on the old
+V lyrics3: by the quiet
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 3
+V: g4/4 a4 b4
+V lyrics: stone wall red
+V lyrics2: mill road soft
+V lyrics3: green lane bright
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 4
+jump to-coda
+V: a4/4 b4 d5
+V lyrics: kites rise over
+V lyrics2: rain falls on
+V lyrics3: lamps glow by
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 5
+V: b4/4 d5 e5
+V lyrics: oh come and
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 6
+V: d5/4 e5 g4
+V lyrics: stay with me
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 7
+ending 1,2
+barline repeat-end times=2
+V: e5/4 g4 a4
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 8
+ending 3
+jump dc-al-coda
+V: c5/2.
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 9 system
+jump coda
+V: e5/4 d5 c5
+V lyrics: oh come and
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.
+
+bar 10
+barline final
+V: c5/2.
+P.1: <d4 fs4 a4>/2.
+P.2: d3/2.

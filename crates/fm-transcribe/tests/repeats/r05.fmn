@@ -1,0 +1,79 @@
+title: Three Times Round
+
+part V "Voice" voice
+part P "Piano" piano
+
+key 2 major
+time 4/4
+clef V treble
+clef P.1 treble
+clef P.2 bass
+
+bar 1 system
+V: R
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 2
+V: R
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 3
+barline repeat-start
+V: d5/4 e5 g4 a4
+V lyrics: red kites rise over
+V lyrics2: soft rain falls on
+V lyrics3: bright lamps glow by
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 4
+V: e5/4 g4 a4 b4
+V lyrics: the long stone wall
+V lyrics2: the old mill road
+V lyrics3: the quiet green lane
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 5
+V: g4/4 a4 b4 d5
+V lyrics: red kites rise over
+V lyrics2: soft rain falls on
+V lyrics3: bright lamps glow by
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 6
+V: a4/4 b4 d5 e5
+V lyrics: the long stone wall
+V lyrics2: the old mill road
+V lyrics3: the quiet green lane
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 7
+V: b4/4 d5 e5 g4
+V lyrics: oh come and stay
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 8
+V: d5/4 e5 g4 a4
+V lyrics: with me now oh
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 9
+ending 1,2
+barline repeat-end
+V: e5/4 g4 a4 b4
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
+
+bar 10
+ending 3
+barline final
+V: c5/1
+P.1: <d4 fs4 a4>/1
+P.2: d3/1
