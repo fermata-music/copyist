@@ -86,6 +86,7 @@ MuseScore 4 at its default settings unless said otherwise.
 | realopen (from 2 Dec; PDFs too from 3 Dec) | 5 | 741 | five of the real set's files, MusicXML and PDF, open for study and tuning (below) |
 | cpdl (from 8 Dec) | 55 | 18,094 in the 53 with a key | CPDL editions with the edition's own MusicXML as key: four that outside fixes were made for and 51 of a random draw by program (below); open |
 | cpdlheld (from 8 Dec) | 49 | 18,085 | the other half of the same draw; counts only, never tuned on |
+| synth (from 13 Dec) | 40 | 1,290 | generated songs (`fm-transcribe/tests/synth/repeats.rs`): repeats whose endings outnumber the verses at a D.S. or D.C.'s target, and their controls; each song's meaning in `expect.tsv`; open |
 
 Nobody looks into the kept-back, fresh, fresh2 or `realheld` sets' bars: only their counts are read.
 A fault found there is described, not fixed against them. The catalogue has no unused songs left,
@@ -368,6 +369,33 @@ set's scores the same files). The tests of the new CLI compile 2 texts of their 
 golden's tests record (376 records; the texts compiled 715 to 717); no old line changed. The
 golden before is kept beside it as `before-fmn-2026-12-10`. The working set stays at 99.80%
 right, 103 wrong of 50,673.
+
+### 13 Dec: a repeat taken as its verses ask; the generated open set `synth`
+
+A songbook writes "1, 2" then "3" before a D.S. al Coda whose sign is at a bar of three verses: sung
+once each, the repeat is taken twice and the D.S. brings the third verse. The endings' numbers alone
+made it three times and a fourth pass with no verse of its own. `barline repeat-end times=N` now
+says such a count (MusicXML's `<repeat times>`), the player takes the group's last ending on the
+repeat's last pass, and the reader writes the words' count in, with a notice, where a D.S. or D.C.
+from a later ending returns to a bar of three or more verses, one fewer than the numbers make,
+unless the page names a verse at the jump or where it returns; the review asks a `repeat` question
+with the other count. The MusicXML reader says a file's repeat taken other times than the writer's
+in the same words, where it closed the measure before (`same.py`'s `read_check` law found the texts
+with `times=` read back closed); in the catalogue's 1,458 MusicXML files it closes 70 bars fewer
+(952 to 882, `baseline.tsv` lowered). No reading of the sets changed (`against.py`: 0 of 1,070).
+
+The case is in none of the sets (of 356 scores, 0 had the three together), so a set of its own is
+generated: 40 songs for voice and piano, invented tunes and words, every shape of 2 to 5 verses at
+the target, the last ending numbered for as many passes or one more, no jump, a D.S. or a D.C., and
+the disagreeing shapes again with a verse named at the jump. What each means is decided from its
+shape apart from the reader's rule and kept in the set's `expect.tsv`; fm-transcribe's test `synth`
+holds the rule, the player and both MusicXML readers to it on the texts, and the example
+`synth_repeats` writes the set and scores a reading against it. Engraved by MuseScore 4 and read: 40
+of 40 repeats as meant (the notice on the 10 that need it, on no other), 1,290 of 1,290 staves' bars
+right. Golden gains it as an open set; the other sets' readings are the same files. The new tests
+add 49 texts to golden's tests record (376 to 425), and the texts compiled go from 717 to 806 (those
+49 and `synth`'s 40 readings); no old line changed. The golden before is kept beside it as
+`before-synth-2026-12-13`.
 
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
