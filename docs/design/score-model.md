@@ -728,10 +728,11 @@ impl VoiceFill {
   voice), the `Gap` (`Short` or `Over`), the `span` of the bar that is wrong in quarters from
   its start (short: from the voice's end to the barline; over: from the barline to the voice's
   end), the `notes` that end past the barline, and the `fixes`, each a `FixKind` and the
-  operations that make it, with a `label()` for its button. Two fixes are worked out: rests to
-  the barline, each on a multiple of its own length from the bar's start (an eighth then a half
-  from the third eighth of 4/4), and the last note given the plain or dotted value that ends it
-  at the barline where it is the only note past it. An editor highlights the span and the notes
+  operations that make it, with a `label()` for its button. Three fixes are worked out: rests
+  to the barline, each on a multiple of its own length from the bar's start (an eighth then a
+  half from the third eighth of 4/4); the notes that start at or past the barline taken out;
+  and the last note given the plain or dotted value that ends it at the barline where it is the
+  only note past it. An editor highlights the span and the notes
   and puts the fixes under the sentence; no editor matches a fill to a voice by its number or
   takes a name back out of a sentence. A tie into the next bar is not offered yet.
 - The compiler's refusal for the same fault (`bar 12: P.1/2 lasts 5/4, other voices 4/4`,

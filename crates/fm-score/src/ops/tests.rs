@@ -335,6 +335,38 @@ fn a_voice_over_its_bar_names_the_note_past_the_barline_and_shortens_it() {
 }
 
 #[test]
+fn a_note_wholly_past_the_barline_is_taken_out() {
+    let text = format!("{HEAD}bar 1\nV: c5/4 d5\n");
+    let mut s = compiled(&text);
+    let mut e = s.edit();
+    let d = note(e.score(), 0, 1);
+    insert(
+        &mut e,
+        Place::After(d),
+        Kind::Pitches(vec![pitch('E', 0, 5)]),
+        4,
+    );
+    let m = e.misfits(0);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].span, (Q::new(2, 1), Q::new(3, 1)));
+    let past = m[0].notes.clone();
+    assert_eq!(past.len(), 1);
+    assert_eq!(
+        m[0].fixes[0].kind,
+        FixKind::Remove {
+            evs: past,
+            rests: false
+        }
+    );
+    assert_eq!(m[0].fixes[0].label(), "Take out the note past the barline");
+    let fix = m[0].fixes[0].clone();
+    apply_fix(&mut e, &fix);
+    assert!(e.misfits(0).is_empty(), "{:?}", e.fill_words(0));
+    e.commit().unwrap();
+    assert_eq!(said::dump(&s), said::dump(&compiled(&text)));
+}
+
+#[test]
 fn a_note_over_that_needs_a_dot_gets_one() {
     // after an eighth in 2/4, a half runs an eighth over: a dotted quarter ends at the barline
     let text = format!("{HEAD}bar 1\nV: c5/8 d5 e5/4\n");

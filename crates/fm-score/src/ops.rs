@@ -671,6 +671,9 @@ pub enum FixKind {
     /// The voice's last note, the one that crosses the barline, given the value that ends it
     /// there.
     Value { ev: EventId, base: u32, dots: u32 },
+    /// The notes that start at or past the barline, at the voice's end, taken out; `rests`
+    /// where every one of them is a rest.
+    Remove { evs: Vec<EventId>, rests: bool },
 }
 
 impl Misfit {
@@ -694,6 +697,12 @@ impl Fix {
         match &self.kind {
             FixKind::Rests(_) => "Fill with rests".to_string(),
             FixKind::Value { base, dots, .. } => format!("Make it {}", value_words(*base, *dots)),
+            FixKind::Remove { evs, rests } => match (evs.len(), *rests) {
+                (1, true) => "Take out the rest past the barline".to_string(),
+                (1, false) => "Take out the note past the barline".to_string(),
+                (n, true) => format!("Take out the {n} rests past the barline"),
+                (n, false) => format!("Take out the {n} notes past the barline"),
+            },
         }
     }
 }
@@ -807,6 +816,18 @@ fn rests_fix(bar: usize, voice: &VoiceKey, from: Q, to: Q) -> Option<Fix> {
 /// only one past it and the value is a plain or dotted one it can take by itself (no tuplet,
 /// no share of its value, not a grace note or a tremolo).
 fn value_fix(s: &Score, line: &[EventId], notes: &[EventId], barline: Q) -> Option<Fix> {
+    // notes wholly past the barline, at the voice's end: taken out
+    let after = |&n: &EventId| !s.notes[n].onset.lt(barline);
+    if !notes.is_empty() && notes.iter().all(after) && line.ends_with(notes) {
+        let rests = notes.iter().all(|&n| matches!(s.notes[n].kind, Kind::Rest));
+        return Some(Fix {
+            kind: FixKind::Remove {
+                evs: notes.to_vec(),
+                rests,
+            },
+            ops: notes.iter().rev().map(|&ev| Op::Delete { ev }).collect(),
+        });
+    }
     let [ev] = *notes else { return None };
     if line.last() != Some(&ev) {
         return None;
