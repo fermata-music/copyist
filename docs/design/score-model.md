@@ -681,6 +681,8 @@ impl Score {
 impl Edit<'_> {
     pub fn apply(&mut self, op: Op) -> Result<Applied, Refusal>;
     pub fn fill(&self, bar: usize) -> Vec<VoiceFill>;
+    pub fn misfits(&self, bar: usize) -> Vec<Misfit>; // each voice that does not fill: who, where, the fixes
+    pub fn names(&self, bar: usize, vk: &VoiceKey) -> Names;
     pub fn reaches(&self) -> Vec<usize>;            // every bar the draft changes, for "Also changes bar 64"
     pub fn loses(&self) -> Vec<Lost>;               // given hints the draft would drop
     pub fn commit(self) -> Result<Vec<usize>, Refusal>;   // the bars to write anew
@@ -721,6 +723,17 @@ impl VoiceFill {
 
 - `length_words`, `sentence`, `off` and `who` move from `bar_edit.rs` (`:720-853`) to `fm-score`
   as they are, with their tests ("a triplet eighth over").
+- **What an editor draws** (since 14 Dec): `Edit::misfits(bar)` gives, for each voice that does
+  not fill, a `Misfit`: its `VoiceFill`, its `Names` as data (`Edit::names` gives them for any
+  voice), the `Gap` (`Short` or `Over`), the `span` of the bar that is wrong in quarters from
+  its start (short: from the voice's end to the barline; over: from the barline to the voice's
+  end), the `notes` that end past the barline, and the `fixes`, each a `FixKind` and the
+  operations that make it, with a `label()` for its button. Two fixes are worked out: rests to
+  the barline, each on a multiple of its own length from the bar's start (an eighth then a half
+  from the third eighth of 4/4), and the last note given the plain or dotted value that ends it
+  at the barline where it is the only note past it. An editor highlights the span and the notes
+  and puts the fixes under the sentence; no editor matches a fill to a voice by its number or
+  takes a name back out of a sentence. A tie into the next bar is not offered yet.
 - The compiler's refusal for the same fault (`bar 12: P.1/2 lasts 5/4, other voices 4/4`,
   `lib.rs:2428`) is the same `VoiceFill` formatted by the `.fmn` front end, unchanged.
 - **An operation is never refused for the fill.** A draft may be short or over while it is being

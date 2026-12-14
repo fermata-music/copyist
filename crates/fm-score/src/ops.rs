@@ -28,6 +28,7 @@ use crate::derive::{self, Carry};
 use crate::fill::{clef_name, Names, VoiceFill};
 use crate::model::*;
 use crate::refusal::{Edit as Refused, Kind as RefusalKind, Refusal, Result};
+use crate::Q;
 use find::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -399,6 +400,22 @@ impl Edit<'_> {
         }
     }
 
+    /// Who voice `vk` of bar `bar` is in the draft, as the fill's words name it.
+    pub fn names(&self, bar: usize, vk: &VoiceKey) -> Names {
+        names(&self.draft, bar, vk)
+    }
+
+    /// Each voice of bar `bar` that does not fill it, as an editor draws and says it: who it
+    /// is, the stretch of the bar that is wrong, the notes that run past the barline, and the
+    /// edits that would mend it. In the order of [`Edit::fill`], as [`Edit::fill_words`].
+    pub fn misfits(&self, bar: usize) -> Vec<Misfit> {
+        self.fill(bar)
+            .into_iter()
+            .filter(|f| f.has != f.wants)
+            .map(|f| misfit(&self.draft, bar, f))
+            .collect()
+    }
+
     /// What the fill of bar `bar` says, a sentence for each voice that does not fill it.
     pub fn fill_words(&self, bar: usize) -> Vec<String> {
         self.fill(bar)
@@ -607,6 +624,225 @@ fn refresh(d: &mut Score, rec: &Record) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A voice that does not fill its bar, as an editor draws and says it ([`Edit::misfits`]).
+#[derive(Debug, Clone)]
+pub struct Misfit {
+    /// The voice, what it lasts and what it should.
+    pub fill: VoiceFill,
+    /// Who the voice is: the data the words are made of.
+    pub names: Names,
+    pub gap: Gap,
+    /// The stretch of the bar that is wrong, in quarters from the bar's start: for a voice
+    /// short of its bar, from where it ends to the barline; for one over, from the barline to
+    /// where it ends.
+    pub span: (Q, Q),
+    /// For a voice over its bar, its notes that end past the barline, in order: the one that
+    /// crosses it and any after. None for a voice short of it.
+    pub notes: Vec<EventId>,
+    /// The edits that would mend it, each whole: apply every operation of one.
+    pub fixes: Vec<Fix>,
+}
+
+/// Which way a voice misses its bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gap {
+    /// It ends before the barline.
+    Short,
+    /// It runs past the barline.
+    Over,
+}
+
+/// An edit that would make a voice fill its bar.
+#[derive(Debug, Clone)]
+pub struct Fix {
+    pub kind: FixKind,
+    /// The operations, in order.
+    pub ops: Vec<Op>,
+}
+
+/// What a [`Fix`] does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FixKind {
+    /// Rests after the voice's last note, to the barline: their values (2 half, 4 quarter,
+    /// ...), each standing on a multiple of its own length from the bar's start.
+    Rests(Vec<u32>),
+    /// The voice's last note, the one that crosses the barline, given the value that ends it
+    /// there.
+    Value { ev: EventId, base: u32, dots: u32 },
+}
+
+impl Misfit {
+    /// Who the voice is, in words: "the upper voice", "the bass staff", "the bar".
+    pub fn who(&self) -> String {
+        self.names.who()
+    }
+    /// "The upper voice is five eighths short."
+    pub fn sentence(&self) -> String {
+        self.fill.sentence(&self.names)
+    }
+    /// "five eighths short", "a quarter over".
+    pub fn short(&self) -> String {
+        self.fill.short()
+    }
+}
+
+impl Fix {
+    /// What a button that applies it says: "Fill with rests", "Make it a dotted quarter".
+    pub fn label(&self) -> String {
+        match &self.kind {
+            FixKind::Rests(_) => "Fill with rests".to_string(),
+            FixKind::Value { base, dots, .. } => format!("Make it {}", value_words(*base, *dots)),
+        }
+    }
+}
+
+/// A written value in words, with its article: "a quarter", "a dotted half", "an eighth".
+fn value_words(base: u32, dots: u32) -> String {
+    let name = match base {
+        1 => "whole note",
+        2 => "half",
+        4 => "quarter",
+        8 => "eighth",
+        16 => "16th",
+        32 => "32nd",
+        _ => "64th",
+    };
+    match dots {
+        0 if base == 8 => format!("an {name}"),
+        0 => format!("a {name}"),
+        1 => format!("a dotted {name}"),
+        _ => format!("a double-dotted {name}"),
+    }
+}
+
+/// The plain values a fix writes, whole note to 64th.
+const BASES: [u32; 7] = [1, 2, 4, 8, 16, 32, 64];
+
+/// How long a value of `base` is, in quarters.
+fn base_len(base: u32) -> Q {
+    Q::new(4, i64::from(base))
+}
+
+/// What [`Edit::misfits`] says of one voice's fill.
+fn misfit(s: &Score, bar: usize, fill: VoiceFill) -> Misfit {
+    let names = names(s, bar, &fill.voice);
+    let line: Vec<EventId> = s
+        .voice(bar, &fill.voice)
+        .into_iter()
+        .flatten()
+        .filter_map(|it| match it {
+            Item::Note(n) => Some(*n),
+            Item::Dir(_) => None,
+        })
+        .collect();
+    let (has, wants) = (fill.has, fill.wants);
+    let over = wants.lt(has);
+    let (gap, span) = if over {
+        (Gap::Over, (wants, has))
+    } else {
+        (Gap::Short, (has, wants))
+    };
+    let notes: Vec<EventId> = if over {
+        line.iter()
+            .copied()
+            .filter(|&n| wants.lt(s.notes[n].onset + s.notes[n].dur))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let fix = if over {
+        value_fix(s, &line, &notes, wants)
+    } else {
+        rests_fix(bar, &fill.voice, has, wants)
+    };
+    Misfit {
+        fill,
+        names,
+        gap,
+        span,
+        notes,
+        fixes: fix.into_iter().collect(),
+    }
+}
+
+/// Rests from `from` to `to` after the voice's last note: at each place the longest plain value
+/// that fits what is left and stands on a multiple of its own length, so the rests fall on the
+/// beats (an eighth then a half from the third eighth of a 4/4 bar). None where no such rests
+/// reach the barline (a length a tuplet leaves).
+fn rests_fix(bar: usize, voice: &VoiceKey, from: Q, to: Q) -> Option<Fix> {
+    let mut at = from;
+    let mut bases = Vec::new();
+    while at.lt(to) {
+        let left = crate::fill::minus(to, at);
+        let base = BASES.into_iter().find(|&b| {
+            let len = base_len(b);
+            len.le(left) && (at * Q::new(i64::from(b), 4)).d() == 1
+        })?;
+        bases.push(base);
+        at = at + base_len(base);
+    }
+    let ops = bases
+        .iter()
+        .map(|&base| Op::Insert {
+            at: Place::End {
+                bar,
+                voice: voice.clone(),
+            },
+            what: New {
+                kind: Kind::Rest,
+                base,
+                dots: 0,
+            },
+        })
+        .collect();
+    Some(Fix {
+        kind: FixKind::Rests(bases),
+        ops,
+    })
+}
+
+/// The voice's last note given the value that ends it at the barline, where that note is the
+/// only one past it and the value is a plain or dotted one it can take by itself (no tuplet,
+/// no share of its value, not a grace note or a tremolo).
+fn value_fix(s: &Score, line: &[EventId], notes: &[EventId], barline: Q) -> Option<Fix> {
+    let [ev] = *notes else { return None };
+    if line.last() != Some(&ev) {
+        return None;
+    }
+    let n = &s.notes[ev];
+    let plain = n.tuplets.is_empty()
+        && n.scale.is_none()
+        && n.grace.is_none()
+        && n.tremolo.is_none()
+        && n.dots <= 1
+        && matches!(n.kind, Kind::Pitches(_) | Kind::Rest | Kind::Space);
+    if !plain || !n.onset.lt(barline) {
+        return None;
+    }
+    let len = crate::fill::minus(barline, n.onset);
+    let (base, dots) = BASES.into_iter().find_map(|b| {
+        let one = base_len(b);
+        if one == len {
+            Some((b, 0))
+        } else if one * Q::new(3, 2) == len {
+            Some((b, 1))
+        } else {
+            None
+        }
+    })?;
+    let mut ops = Vec::new();
+    if base != n.base {
+        ops.push(Op::SetValue { ev, base });
+    }
+    if dots != n.dots {
+        ops.push(Op::ToggleDot { ev });
+    }
+    Some(Fix {
+        kind: FixKind::Value { ev, base, dots },
+        ops,
+    })
 }
 
 /// Who a voice is, for what the fill says of it.
