@@ -53,6 +53,34 @@ fn ending_ranges(bars: &[Bar]) -> (Vec<EndingRange>, Vec<Option<usize>>) {
 pub(crate) fn expand(bars: &[Bar]) -> Result<Vec<usize>, String> {
     let n = bars.len();
     let (ranges, range_of) = ending_ranges(bars);
+    // the passes each bracket group's repeats take (none where no repeat closes one of it)
+    let group_times: Vec<Option<u32>> = (0..ranges.len())
+        .map(|r| {
+            let mut first = r;
+            while first > 0 && ranges[first].start == ranges[first - 1].end + 1 {
+                first -= 1;
+            }
+            let mut last = r;
+            while last + 1 < ranges.len() && ranges[last + 1].start == ranges[last].end + 1 {
+                last += 1;
+            }
+            (ranges[first].start..=ranges[last].end)
+                .filter_map(|k| bars[k].repeat_backward)
+                .map(|t| t.max(2))
+                .max()
+        })
+        .collect();
+    let last_ending_now = |r: usize, pass: u32| {
+        let mut last = r;
+        while last + 1 < ranges.len() && ranges[last + 1].start == ranges[last].end + 1 {
+            last += 1;
+        }
+        group_times[r].is_some_and(|t| pass >= t)
+            && bars[ranges[last].start]
+                .ending
+                .as_ref()
+                .is_some_and(|n| n.iter().all(|&k| k > pass))
+    };
     let segno = bars.iter().position(|b| b.segno);
     let coda = bars.iter().position(|b| b.coda);
     let limit = n.saturating_mul(16).max(64);
@@ -79,7 +107,11 @@ pub(crate) fn expand(bars: &[Bar]) -> Result<Vec<usize>, String> {
         }
 
         if let (Some(r), Some(numbers)) = (range_of[i], bar.ending.as_ref()) {
-            let play = if skip_repeats {
+            // after a D.C. or D.S. a bracket group plays its last ending, and so it does on
+            // the last pass its repeats take where that ending's numbers are all still ahead
+            // (it would be played on no pass): an ending "1, 2" whose repeat is taken once (the
+            // words say so, `times="2"`) is left on the second pass for the "3" after it
+            let play = if skip_repeats || last_ending_now(r, pass) {
                 ranges[r].last_in_group
             } else {
                 numbers.contains(&pass)

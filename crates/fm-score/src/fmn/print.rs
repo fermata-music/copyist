@@ -702,7 +702,11 @@ fn bar_text(
             "fermata"
         }
     });
-    let sides: Vec<&str> = [f.left, f.right, fermata].into_iter().flatten().collect();
+    let times = f.repeat_times.map(|t| format!("times={t}"));
+    let sides: Vec<&str> = [f.left, f.right, times.as_deref(), fermata]
+        .into_iter()
+        .flatten()
+        .collect();
     if !sides.is_empty() {
         let _ = writeln!(x, "barline {}", sides.join(" "));
     }

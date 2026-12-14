@@ -1,0 +1,94 @@
+title: Kites Over the Wall
+
+part V "Voice" voice
+part P "Piano" piano
+
+key 0 major
+time 4/4
+clef V treble
+clef P.1 treble
+clef P.2 bass
+
+bar 1 system
+V: R
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 2
+V: R
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 3
+barline repeat-start
+jump segno
+V: c5/4 d5 e4 g4
+V lyrics: red kites rise over
+V lyrics2: soft rain falls on
+V lyrics3: bright lamps glow by
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 4
+V: d5/4 e4 g4 a4
+V lyrics: the long stone wall
+V lyrics2: the old mill road
+V lyrics3: the quiet green lane
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 5
+V: e4/4 g4 a4 c5
+V lyrics: red kites rise over
+V lyrics2: soft rain falls on
+V lyrics3: bright lamps glow by
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 6
+jump to-coda
+V: g4/4 a4 c5 d5
+V lyrics: the long stone wall
+V lyrics2: the old mill road
+V lyrics3: the quiet green lane
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 7
+V: a4/4 c5 d5 e4
+V lyrics: oh come and stay
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 8
+V: c5/4 d5 e4 g4
+V lyrics: with me now oh
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 9
+ending 1,2
+barline repeat-end times=2
+V: d5/4 e4 g4 a4
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 10
+ending 3
+jump ds-al-coda
+V: c5/1
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 11 system
+jump coda
+V: e5/4 d5 c5 c5
+V lyrics: oh come and stay
+P.1: <c4 e4 g4>/1
+P.2: c3/1
+
+bar 12
+barline final
+V: c5/1
+P.1: <c4 e4 g4>/1
+P.2: c3/1

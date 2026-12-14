@@ -767,7 +767,7 @@ fn times_unsaid(given: Option<&MeasureGiven>) -> bool {
 
 /// The times the section a backward repeat at the end of bar `bar` closes is played (MusicXML's
 /// `<repeat times>`), or none where the bar ends in no backward repeat (a repeat's end: a bar's
-/// end in another style is none): what the file says ([`MeasureGiven::repeat_times`], the first
+/// end in another style is none): what the `.fmn` says ([`BarFrame::repeat_times`]); what the file says ([`MeasureGiven::repeat_times`], the first
 /// part's); where it writes none, what that means ([`unsaid_repeat_times`]); else what the writer
 /// writes. That is 2, or for a repeat closing an ending of several passes ("1, 2") one more than
 /// its last number: the music goes back after each of its passes and on to the next ending
@@ -776,6 +776,19 @@ fn times_unsaid(given: Option<&MeasureGiven>) -> bool {
 /// The model cannot yet say that a file writes no `times` where the writer would write one; such
 /// a repeat is played as the writer's says.
 pub fn repeat_times(score: &Score, bar: usize) -> Option<u32> {
+    let f = score.bars.get(bar)?;
+    if !ends_in_repeat(f) {
+        return None;
+    }
+    if let Some(times) = f.repeat_times {
+        return Some(times);
+    }
+    by_numbers(score, bar)
+}
+
+/// The times a repeat at the end of bar `bar` is taken as the file and its endings' numbers
+/// say, whatever the `.fmn` says ([`repeat_times`] less [`BarFrame::repeat_times`]).
+fn by_numbers(score: &Score, bar: usize) -> Option<u32> {
     let f = score.bars.get(bar)?;
     if !ends_in_repeat(f) {
         return None;
@@ -952,13 +965,143 @@ fn ending_ranges(bars: &[Bar]) -> (Vec<EndingRange>, Vec<Option<usize>>) {
     (ranges, range_of)
 }
 
+/// A repeat whose brackets' numbers and words disagree: the brackets have the section played
+/// [`WordsDisagree::said`] times, and a D.S. or D.C. from a later ending of the group brings it
+/// back once more, yet the bar the jump returns to has the words for one fewer pass. Taken
+/// [`WordsDisagree::words`] times instead (the group's last ending on the last pass,
+/// [`playing_order`]) every pass has a verse of its own: an ending "1, 2" then "3. D.S." over a
+/// bar of three verses is sung verse 1, the "1, 2" ending, verse 2, the "3" ending, verse 3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordsDisagree {
+    /// The bar (an index into [`Score::bars`]) whose backward repeat it is.
+    pub bar: usize,
+    /// The times the repeat is taken as the brackets' numbers say ([`repeat_times`]).
+    pub said: u32,
+    /// The times the words ask: the verses of [`WordsDisagree::target`] less the jump's pass.
+    pub words: u32,
+    /// The bar the jump returns to.
+    pub target: usize,
+    /// The jump: a D.S. (`true`) or a D.C.
+    pub dal_segno: bool,
+    /// The times the `.fmn` says ([`BarFrame::repeat_times`]): a judgement or a person's
+    /// answer already given. `None`: not said.
+    pub settled: Option<u32>,
+    /// Words at the jump or where it returns name a verse or a time through ("D.S. (verse 1)",
+    /// "2nd time"): the page says itself which verse is sung after the jump, and the count by
+    /// the words is no more than a guess.
+    pub names_a_verse: bool,
+}
+
+impl WordsDisagree {
+    /// The times judged likelier: as the words ask, where every printed verse is then sung
+    /// once and the page names no verse of its own ([`WordsDisagree::names_a_verse`]); else as
+    /// the endings are numbered.
+    pub fn judged(&self) -> u32 {
+        if self.names_a_verse {
+            self.said
+        } else {
+            self.words
+        }
+    }
+}
+
+/// Whether words written in bar `bi` (in any part) name a verse or a time through.
+fn names_a_verse(score: &Score, bi: usize) -> bool {
+    let named = |text: &str| {
+        let t = text.to_lowercase();
+        [
+            "verse", "vers.", "vs.", "v.", "strophe", "couplet", "time", "chorus", "refrain",
+        ]
+        .iter()
+        .any(|w| t.contains(w))
+    };
+    score.voices_placed(bi).any(|(_, items)| {
+        items.iter().any(|it| {
+            matches!(it, Item::Dir(DirEv { kind: DirKind::Words { text, .. }, .. }) if named(text))
+        })
+    })
+}
+
+/// The verses sung in bar `bi`: the verse numbers of its notes' syllables, in every part.
+fn verses_in(score: &Score, bi: usize) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    for (_, items) in score.voices_placed(bi) {
+        for it in items {
+            if let Item::Note(n) = it {
+                out.extend(score.notes[*n].lyrics.keys().copied());
+            }
+        }
+    }
+    out
+}
+
+/// The repeats whose brackets' numbers and words disagree ([`WordsDisagree`]), with the times
+/// the `.fmn` says of each where it says them.
+pub fn repeats_the_words_count_otherwise(score: &Score) -> Vec<WordsDisagree> {
+    let bars = bars_of(score);
+    let (ranges, range_of) = ending_ranges(&bars);
+    let segno = bars.iter().position(|b| b.segno);
+    let mut out = Vec::new();
+    for bi in 0..bars.len() {
+        let (Some(said), Some(r)) = (by_numbers(score, bi), range_of[bi]) else {
+            continue;
+        };
+        let mut first = r;
+        while first > 0 && ranges[first].start == ranges[first - 1].end + 1 {
+            first -= 1;
+        }
+        let mut last = r;
+        while last + 1 < ranges.len() && ranges[last + 1].start == ranges[last].end + 1 {
+            last += 1;
+        }
+        // the section the repeat goes back to: from its forward repeat, else the start
+        let opens = ranges[first].start;
+        let start = (0..opens)
+            .rev()
+            .find(|&k| bars[k].repeat_forward)
+            .unwrap_or(0);
+        // a jump back into it from an ending after this one
+        let jump = (r + 1..=last)
+            .flat_map(|g| ranges[g].start..=ranges[g].end)
+            .find_map(|k| {
+                if bars[k].dal_segno {
+                    segno.map(|t| (t, true, k))
+                } else if bars[k].da_capo {
+                    Some((0, false, k))
+                } else {
+                    None
+                }
+            });
+        let Some((target, dal_segno, from)) = jump.filter(|&(t, _, _)| (start..opens).contains(&t))
+        else {
+            continue;
+        };
+        // the passes the bar is sung on: the repeat's and the jump's; the words have one fewer
+        let verses = verses_in(score, target).len() as u32;
+        if verses >= 3 && verses - 1 < said {
+            out.push(WordsDisagree {
+                bar: bi,
+                said,
+                words: verses - 1,
+                target,
+                dal_segno,
+                settled: score.bars[bi].repeat_times,
+                names_a_verse: names_a_verse(score, from) || names_a_verse(score, target),
+            });
+        }
+    }
+    out
+}
+
 /// The bars (indexes into [`Score::bars`]) in the order they are played, from the repeats,
 /// endings and jumps (Fermata's `fm_model::expand`, as its player has it, which `readback`'s
 /// `expand.rs` was taken from):
 ///
 /// - A backward repeat with no forward repeat before it goes back to the start, or to the bar
 ///   after the last repeat section; its section is played [`repeat_times`] times.
-/// - An ending is chosen by the pass.
+/// - An ending is chosen by the pass; on the last pass a repeat takes, a bracket group whose
+///   last ending's numbers are all still ahead plays that ending (a repeat said to be taken
+///   twice over "1, 2" then "3" goes on to "3" the second time: [`WordsDisagree`]).
 /// - After a D.C. or D.S., repeats are not taken again and the last ending of each bracket
 ///   group is played, up to the coda: the coda is music not played before, and its repeats and
 ///   endings are taken.
@@ -971,6 +1114,34 @@ pub fn playing_order(score: &Score) -> Result<Vec<usize>, String> {
     let bars = bars_of(score);
     let n = bars.len();
     let (ranges, range_of) = ending_ranges(&bars);
+    // the passes each bracket group's repeats take (none where no repeat closes one of it)
+    let group_times: Vec<Option<u32>> = (0..ranges.len())
+        .map(|r| {
+            let mut first = r;
+            while first > 0 && ranges[first].start == ranges[first - 1].end + 1 {
+                first -= 1;
+            }
+            let mut last = r;
+            while last + 1 < ranges.len() && ranges[last + 1].start == ranges[last].end + 1 {
+                last += 1;
+            }
+            (ranges[first].start..=ranges[last].end)
+                .filter_map(|k| bars[k].repeat_backward)
+                .map(|t| t.max(2))
+                .max()
+        })
+        .collect();
+    let last_ending_now = |r: usize, pass: u32| {
+        let mut last = r;
+        while last + 1 < ranges.len() && ranges[last + 1].start == ranges[last].end + 1 {
+            last += 1;
+        }
+        group_times[r].is_some_and(|t| pass >= t)
+            && bars[ranges[last].start]
+                .ending
+                .as_ref()
+                .is_some_and(|n| n.iter().all(|&k| k > pass))
+    };
     let segno = bars.iter().position(|b| b.segno);
     let coda = bars.iter().position(|b| b.coda);
     let limit = n.saturating_mul(16).max(64);
@@ -997,7 +1168,11 @@ pub fn playing_order(score: &Score) -> Result<Vec<usize>, String> {
         }
 
         if let (Some(r), Some(numbers)) = (range_of[i], bar.ending.as_ref()) {
-            let play = if skip_repeats {
+            // after a D.C. or D.S. a bracket group plays its last ending, and so it does on
+            // the last pass its repeats take where that ending's numbers are all still ahead
+            // (it would be played on no pass): an ending "1, 2" whose repeat is taken once (the
+            // words say so, `times="2"`) is left on the second pass for the "3" after it
+            let play = if skip_repeats || last_ending_now(r, pass) {
                 ranges[r].last_in_group
             } else {
                 numbers.contains(&pass)
@@ -1393,6 +1568,96 @@ mod tests {
         // a repeat closing an ending of two passes goes back after each, then on to the third
         let s = bars(&["ending 1,2\nbarline repeat-end", "ending 3"]);
         assert_eq!(playing_order(&s).unwrap(), [0, 0, 1]);
+    }
+
+    #[test]
+    fn a_repeat_said_to_be_taken_once_leaves_its_two_pass_ending_for_the_next() {
+        // |: 0(segno) [1, 2. 1 :| [3. 2(D.S.) ] 3: as the brackets' numbers say, "1, 2" twice
+        let shape = |end: &str| {
+            bars(&[
+                "barline repeat-start\njump segno",
+                &format!("ending 1,2\n{end}"),
+                "ending 3\njump ds",
+                "",
+            ])
+        };
+        let s = shape("barline repeat-end");
+        assert_eq!(repeat_times(&s, 1), Some(3));
+        assert_eq!(playing_order(&s).unwrap(), [0, 1, 0, 1, 0, 2, 0, 2, 3]);
+        // said once (a song's words count two verses before the D.S.'s third): the second
+        // pass goes on to "3"
+        let s = shape("barline repeat-end times=2");
+        assert_eq!(repeat_times(&s, 1), Some(2));
+        assert_eq!(playing_order(&s).unwrap(), [0, 1, 0, 2, 0, 2, 3]);
+        let xml = crate::musicxml::write(&s).unwrap();
+        assert!(
+            xml.contains("<repeat direction=\"backward\" times=\"2\"/>"),
+            "{xml}"
+        );
+        // and the `.fmn` says it again as it was said
+        assert!(crate::fmn::print(&s)
+            .unwrap()
+            .contains("barline repeat-end times=2"));
+    }
+
+    #[test]
+    fn a_repeat_the_words_count_otherwise_is_found_with_what_is_said_of_it() {
+        // |: 0(segno, three verses) [1, 2. 1 :| [3. 2(D.S.) ] 3
+        let song = |end: &str, verses: u32, at_jump: &str| {
+            let words: String = (1..=verses).map(|v| format!("P lyrics{v}: la\n")).collect();
+            score(&format!(
+                "{HEAD}bar 1\nbarline repeat-start\njump segno\nP: c4/2\n{words}\n\
+                 bar 2\nending 1,2\n{end}\nP: R\n\nbar 3\nending 3\njump ds\nP: {at_jump}r/2\n\n\
+                 bar 4\nP: R\n"
+            ))
+        };
+        let found = WordsDisagree {
+            bar: 1,
+            said: 3,
+            words: 2,
+            target: 0,
+            dal_segno: true,
+            settled: None,
+            names_a_verse: false,
+        };
+        let s = song("barline repeat-end", 3, "");
+        assert_eq!(
+            repeats_the_words_count_otherwise(&s),
+            std::slice::from_ref(&found)
+        );
+        // every printed verse sung once: as the words ask
+        assert_eq!(found.judged(), 2);
+        // said already, it is found with what was said
+        let s = song("barline repeat-end times=3", 3, "");
+        let settled = WordsDisagree {
+            settled: Some(3),
+            ..found.clone()
+        };
+        assert_eq!(repeats_the_words_count_otherwise(&s), [settled]);
+        // the page names the verse after the jump: as the endings are numbered
+        let s = song("barline repeat-end", 3, "^\"D.S. (verse 1)\" ");
+        let named = &repeats_the_words_count_otherwise(&s)[0];
+        assert!(named.names_a_verse);
+        assert_eq!(named.judged(), 3);
+        // words for every pass the brackets ask, or too few to tell: nothing
+        for verses in [4, 2, 1] {
+            assert!(
+                repeats_the_words_count_otherwise(&song("barline repeat-end", verses, ""))
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
+    fn times_is_said_of_a_repeats_end_and_is_two_or_more() {
+        for bad in [
+            "barline times=2",
+            "barline repeat-end times=1",
+            "barline repeat-end times=x",
+        ] {
+            let t = format!("{HEAD}bar 1\n{bad}\nP: R\n");
+            assert!(fmn::parse(&t).is_err(), "{bad}");
+        }
     }
 
     #[test]

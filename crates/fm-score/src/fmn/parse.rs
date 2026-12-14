@@ -1183,6 +1183,17 @@ pub fn parse_line(
                 )
             })?;
             for w in rest.split_whitespace() {
+                // (how often the section a repeat at the bar's end closes is played)
+                if let Some(n) = w.strip_prefix("times=") {
+                    let times = n.parse::<u32>().ok().filter(|&t| t >= 2).ok_or_else(|| {
+                        refuse!(
+                            Refused::Syntax(Syntax::Barline),
+                            "times is how often the section is played, 2 or more: `times=2`"
+                        )
+                    })?;
+                    b.frame.repeat_times = Some(times);
+                    continue;
+                }
                 match w {
                     "final" => b.frame.right = Some("final"),
                     "double" => b.frame.right = Some("double"),
@@ -1202,6 +1213,12 @@ pub fn parse_line(
                         ))
                     }
                 }
+            }
+            if b.frame.repeat_times.is_some() && b.frame.right != Some("repeat-end") {
+                return Err(refuse!(
+                    Refused::Syntax(Syntax::Barline),
+                    "times= is said of a repeat's end: `barline repeat-end times=2`"
+                ));
             }
         }
         _ => {

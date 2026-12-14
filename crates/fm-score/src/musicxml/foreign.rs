@@ -3944,7 +3944,14 @@ impl Foreign {
                         .filter(|&l| l >= 2)
                         .map(|l| l + 1);
                     if f.repeat_times.is_some() && f.repeat_times != default {
-                        g.repeat_times = f.repeat_times;
+                        match f.repeat_times {
+                            // (said: `barline repeat-end times=N`, the first part's, or the
+                            // same in every part)
+                            Some(t) if t >= 2 && (pi == 0 || frame.repeat_times == Some(t)) => {
+                                frame.repeat_times = Some(t)
+                            }
+                            _ => g.repeat_times = f.repeat_times,
+                        }
                     }
                     // (none written where the writer writes one)
                     g.repeat_times_unsaid = f.repeat_times.is_none() && default.is_some();
@@ -7613,6 +7620,29 @@ mod tests {
         let x = splice::write(&s).expect("written");
         assert!(
             x.contains("<repeat direction=\"backward\" times=\"3\"/>"),
+            "{x}"
+        );
+    }
+
+    /// A repeat whose `times` are not the writer's is said (`barline repeat-end times=2`), and
+    /// written back as it was: a songbook's "1, 2" ending taken twice.
+    #[test]
+    fn a_repeat_taken_other_times_than_the_writers_is_said() {
+        let start = "<barline location=\"left\"><ending number=\"1, 2\" type=\"start\"/></barline>";
+        let end = "<barline location=\"right\"><bar-style>light-heavy</bar-style><ending number=\"1, 2\" type=\"stop\"/><repeat direction=\"backward\" times=\"2\"/></barline>";
+        let b1 = format!("{start}{}{end}", whole('C'));
+        let (mut s, c) = read_checked(&file(&[&whole('D'), &b1, &whole('E')]));
+        assert!(c.is_empty(), "{c:?}");
+        assert_eq!(s.bars[1].repeat_times, Some(2));
+        assert!(s.parts[0].measures[1]
+            .given
+            .as_ref()
+            .is_none_or(|g| g.repeat_times.is_none()));
+        assert_eq!(crate::sound::repeat_times(&s, 1), Some(2));
+        s.parts[0].measures[1].anew = true;
+        let x = splice::write(&s).expect("written");
+        assert!(
+            x.contains("<repeat direction=\"backward\" times=\"2\"/>"),
             "{x}"
         );
     }

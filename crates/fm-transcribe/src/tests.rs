@@ -1456,3 +1456,41 @@ fn the_output_is_the_texts_alone() {
     let b = ok("bar 1\nV: f4/2\n");
     assert_eq!(a, b);
 }
+
+/// A song whose bar at the segno has three verses, a "1, 2" ending, then "3" with the D.S.
+fn three_verse_song(end: &str, at_jump: &str) -> String {
+    format!(
+        "part V \"V\" voice\ntime 2/4\n\n\
+         bar 1\nbarline repeat-start\njump segno\nV: c4/2\nV lyrics: one\nV lyrics2: two\nV lyrics3: three\n\n\
+         bar 2\nending 1,2\n{end}\nV: d4/2\n\n\
+         bar 3\nending 3\njump ds\nV: {at_jump}e4/2\n\n\
+         bar 4\nV: f4/2\n"
+    )
+}
+
+#[test]
+fn a_repeat_is_settled_as_its_words_ask_unless_the_page_names_a_verse() {
+    // the words' count is written in, and the repeat is still listed, for a person
+    let (text, found) =
+        crate::settle_repeats_by_words(&three_verse_song("barline repeat-end", "")).unwrap();
+    assert!(
+        text.contains("bar 2\nending 1,2\nbarline repeat-end times=2\n"),
+        "{text}"
+    );
+    assert_eq!(
+        (found.len(), found[0].settled, found[0].judged),
+        (1, Some(2), 2)
+    );
+    crate::compile(&text).unwrap();
+    // settled once, it stays as it is
+    let (again, _) = crate::settle_repeats_by_words(&text).unwrap();
+    assert_eq!(again, text);
+    // a person's answer for the numbers stands
+    let said = three_verse_song("barline repeat-end times=3", "");
+    assert_eq!(crate::settle_repeats_by_words(&said).unwrap().0, said);
+    // the page names the verse after the jump: left as the endings are numbered
+    let named = three_verse_song("barline repeat-end", "^\"D.S., verse 1\" ");
+    let (text, found) = crate::settle_repeats_by_words(&named).unwrap();
+    assert_eq!(text, named);
+    assert_eq!((found[0].settled, found[0].judged), (None, 3));
+}
