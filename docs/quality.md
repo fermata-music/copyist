@@ -397,6 +397,13 @@ add 49 texts to golden's tests record (376 to 425), and the texts compiled go fr
 49 and `synth`'s 40 readings); no old line changed. The golden before is kept beside it as
 `before-synth-2026-12-13`.
 
+### 15 Dec: what a bar's editor asks of the model (`words`)
+
+`Edit::misfits` (where a voice misses its bar, and the operations that mend it) and
+`Score::words` (a bar's syllables and words, each by what it is on) join `fm-score`. No reading
+moves: 0 of 1,190 files differ from main's reader (gen, realopen, cpdl, synth), and `same.py`
+says SAME on the golden frozen at 260ca07, which stands. No kept-back set was scored.
+
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
