@@ -17,6 +17,7 @@ pub mod refusal;
 pub mod said;
 pub mod sound;
 mod tables;
+pub mod words;
 
 pub use q::{gcd, lcm, Q};
 

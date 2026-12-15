@@ -268,6 +268,138 @@ fn values_dots_inserts_and_deletes() {
     );
 }
 
+/// Every operation of a fix, applied to the draft.
+fn apply_fix(e: &mut Edit, fix: &Fix) {
+    for op in &fix.ops {
+        e.apply(op.clone()).unwrap();
+    }
+}
+
+#[test]
+fn a_voice_short_of_its_bar_is_its_gap_and_rests_on_the_beats() {
+    let head = "part V \"Voice\" voice\ntime 4/4\n";
+    let text = format!("{head}bar 1\nV: c5/4 d5/8 e5 f5/2\n");
+    let mut s = compiled(&text);
+    let mut e = s.edit();
+    let f = note(e.score(), 0, 3);
+    e.apply(Op::Delete { ev: f }).unwrap();
+    let ee = note(e.score(), 0, 2);
+    e.apply(Op::Delete { ev: ee }).unwrap();
+    let m = e.misfits(0);
+    assert_eq!(m.len(), 1, "{m:?}");
+    let m = &m[0];
+    assert_eq!(m.gap, Gap::Short);
+    assert_eq!(m.span, (Q::new(3, 2), Q::new(4, 1)));
+    assert!(m.notes.is_empty());
+    assert_eq!(m.who(), "the bar");
+    assert_eq!(m.short(), "five eighths short");
+    assert_eq!(e.fill_words(0), vec![m.sentence()]);
+    assert_eq!(m.fixes.len(), 1);
+    // an eighth to the beat, then a half to the barline
+    assert_eq!(m.fixes[0].kind, FixKind::Rests(vec![8, 2]));
+    assert_eq!(m.fixes[0].label(), "Fill with rests");
+    let fix = m.fixes[0].clone();
+    apply_fix(&mut e, &fix);
+    assert!(e.misfits(0).is_empty(), "{:?}", e.fill_words(0));
+    e.commit().unwrap();
+}
+
+#[test]
+fn a_voice_over_its_bar_names_the_note_past_the_barline_and_shortens_it() {
+    let text = format!("{HEAD}bar 1\nV: c5/4 d5\n");
+    let mut s = compiled(&text);
+    let mut e = s.edit();
+    let c = note(e.score(), 0, 0);
+    let d = note(e.score(), 0, 1);
+    e.apply(Op::ToggleDot { ev: c }).unwrap();
+    let m = e.misfits(0);
+    assert_eq!(m.len(), 1, "{m:?}");
+    let m = &m[0];
+    assert_eq!(m.gap, Gap::Over);
+    assert_eq!(m.span, (Q::new(2, 1), Q::new(5, 2)));
+    assert_eq!(m.notes, vec![d]);
+    assert_eq!(m.short(), "an eighth over");
+    assert_eq!(
+        m.fixes[0].kind,
+        FixKind::Value {
+            ev: d,
+            base: 8,
+            dots: 0
+        }
+    );
+    assert_eq!(m.fixes[0].label(), "Make it an eighth");
+    let fix = m.fixes[0].clone();
+    apply_fix(&mut e, &fix);
+    assert!(e.misfits(0).is_empty(), "{:?}", e.fill_words(0));
+    e.commit().unwrap();
+}
+
+#[test]
+fn a_note_wholly_past_the_barline_is_taken_out() {
+    let text = format!("{HEAD}bar 1\nV: c5/4 d5\n");
+    let mut s = compiled(&text);
+    let mut e = s.edit();
+    let d = note(e.score(), 0, 1);
+    insert(
+        &mut e,
+        Place::After(d),
+        Kind::Pitches(vec![pitch('E', 0, 5)]),
+        4,
+    );
+    let m = e.misfits(0);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].span, (Q::new(2, 1), Q::new(3, 1)));
+    let past = m[0].notes.clone();
+    assert_eq!(past.len(), 1);
+    assert_eq!(
+        m[0].fixes[0].kind,
+        FixKind::Remove {
+            evs: past,
+            rests: false
+        }
+    );
+    assert_eq!(m[0].fixes[0].label(), "Take out the note past the barline");
+    let fix = m[0].fixes[0].clone();
+    apply_fix(&mut e, &fix);
+    assert!(e.misfits(0).is_empty(), "{:?}", e.fill_words(0));
+    e.commit().unwrap();
+    assert_eq!(said::dump(&s), said::dump(&compiled(&text)));
+}
+
+#[test]
+fn a_note_over_that_needs_a_dot_gets_one() {
+    // after an eighth in 2/4, a half runs an eighth over: a dotted quarter ends at the barline
+    let text = format!("{HEAD}bar 1\nV: c5/8 d5 e5/4\n");
+    let mut s = compiled(&text);
+    let mut e = s.edit();
+    let d = note(e.score(), 0, 1);
+    e.apply(Op::Delete { ev: d }).unwrap();
+    let ee = note(e.score(), 0, 1);
+    e.apply(Op::SetValue { ev: ee, base: 2 }).unwrap();
+    let m = e.misfits(0);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].fixes[0].label(), "Make it a dotted quarter");
+    let fix = m[0].fixes[0].clone();
+    apply_fix(&mut e, &fix);
+    assert!(e.misfits(0).is_empty(), "{:?}", e.fill_words(0));
+}
+
+#[test]
+fn a_misfit_names_its_voice_and_staff_as_the_sentence_does() {
+    let text = format!("{PIANO}bar 1\nV: c5/4 d5\nP.1: c5/4 d5\nP.1/2: a4/4 b4\nP.2: c3/2\n");
+    let mut s = compiled(&text);
+    let mut e = s.edit();
+    let b = note_of(e.score(), 1, 0, (1, 2), 1);
+    e.apply(Op::Delete { ev: b }).unwrap();
+    let m = e.misfits(0);
+    assert_eq!(m.len(), 1, "{m:?}");
+    assert_eq!(m[0].fill.voice, ("P".to_string(), 1, 2));
+    assert_eq!(m[0].who(), "the lower voice of the treble staff");
+    assert_eq!(e.names(0, &m[0].fill.voice), m[0].names);
+    assert_eq!(e.fill_words(0), vec![m[0].sentence()]);
+    assert_eq!(m[0].fixes[0].kind, FixKind::Rests(vec![4]));
+}
+
 #[test]
 fn a_bar_over_or_short_is_refused_at_commit_and_fixed() {
     let text = format!("{HEAD}bar 1\nV: c5/4 d5\nV lyrics: la li\nbar 2\nV: e5/2\n");

@@ -55,7 +55,7 @@ pub struct VoiceFill {
 }
 
 /// `a - b`, exactly.
-fn minus(a: Q, b: Q) -> Q {
+pub(crate) fn minus(a: Q, b: Q) -> Q {
     Q::new(a.n() * b.d() - b.n() * a.d(), a.d() * b.d())
 }
 
