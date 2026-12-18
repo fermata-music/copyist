@@ -154,6 +154,9 @@ pub struct Page {
     /// The letter pairs the document shows kerned (`words::kerned_pairs`): None for a page
     /// read alone.
     pub kerned: Option<std::sync::Arc<std::collections::BTreeSet<crate::words::Kern>>>,
+    /// The letter pairs the document draws unkerned inside one string
+    /// (`words::plain_pairs`): None for a page read alone.
+    pub plain: Option<std::sync::Arc<std::collections::BTreeSet<crate::words::Kern>>>,
     /// The level lines stroked with a dash pattern (they are among `hlines` too): the line
     /// after `cresc.`, an ottava's.
     pub dashed: Vec<HLine>,
@@ -309,8 +312,10 @@ pub fn read_pages(bytes: &[u8]) -> Result<Vec<Page>, String> {
         .collect();
     // the kerning, from all the pages' text
     let kerned = std::sync::Arc::new(crate::words::kerned_pairs(&pages));
+    let plain = std::sync::Arc::new(crate::words::plain_pairs(&pages));
     for pg in &mut pages {
         pg.kerned = Some(kerned.clone());
+        pg.plain = Some(plain.clone());
     }
     Ok(pages)
 }
@@ -1399,6 +1404,7 @@ impl Collect {
             diagonals,
             dashed: self.dashed,
             kerned: None,
+            plain: None,
             size,
             pictures: self.pictures,
             shape_heads,
