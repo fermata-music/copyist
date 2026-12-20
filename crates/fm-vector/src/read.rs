@@ -2164,6 +2164,35 @@ fn blank_if_bar_rest(voices: &mut [Vec<Ev>], len: Q) {
         e.dur = len;
     }
 }
+/// The opening key signature's accidentals among those before a system's first note (`before`,
+/// left to right): set evenly one after another, naturals (the old key's taken away) and then
+/// sharps or flats of one kind. One after a wider gap, or of another kind after the key's
+/// sharps or flats, is the first note's own.
+fn opening_run<'a>(before: &[&'a Glyph], sp: f64) -> Vec<&'a Glyph> {
+    let kind = |g: &Glyph| smufl::accidental(g.code).unwrap_or(0);
+    let mut sig: Vec<&Glyph> = Vec::new();
+    for &g in before {
+        let gap = sig.last().map(|p| g.x0 - p.x0);
+        let step = if sig.len() >= 2 {
+            Some(sig[1].x0 - sig[0].x0)
+        } else {
+            None
+        };
+        let fits = match (gap, step) {
+            (None, _) => true,
+            (Some(d), Some(s)) => d < 1.5 * s && d < 2.0 * sp,
+            (Some(d), None) => d < 1.6 * sp,
+        };
+        let turns = sig
+            .last()
+            .is_some_and(|p| kind(p) != 0 && kind(p) != kind(g));
+        if !fits || turns {
+            break;
+        }
+        sig.push(g);
+    }
+    sig
+}
 
 #[allow(clippy::too_many_arguments)]
 fn read_system(
@@ -2482,24 +2511,7 @@ fn read_system(
         .collect();
     before.sort_by(|a, b| a.x0.total_cmp(&b.x0));
     let beside_note = |g: &Glyph| crate::key::beside_note(g, g0, 3.0, sp);
-    let mut sig: Vec<&Glyph> = Vec::new();
-    for g in before {
-        let gap = sig.last().map(|p| g.x0 - p.x0);
-        let step = if sig.len() >= 2 {
-            Some(sig[1].x0 - sig[0].x0)
-        } else {
-            None
-        };
-        let fits = match (gap, step) {
-            (None, _) => true,
-            (Some(d), Some(s)) => d < 1.5 * s && d < 2.0 * sp,
-            (Some(d), None) => d < 1.6 * sp,
-        };
-        if !fits {
-            break;
-        }
-        sig.push(g);
-    }
+    let mut sig = opening_run(&before, sp);
     if sig.len() == 1 && beside_note(sig[0]) {
         sig.clear();
     }
@@ -6369,6 +6381,27 @@ mod tests {
         );
         // with no line at the staves' end, these are not the barlines
         assert!(full_height_lines(&pg, &staves, 1.0, 0.0, 90.0).is_empty());
+    }
+
+    #[test]
+    fn an_accidental_after_the_opening_sharps_of_another_kind_is_the_first_notes() {
+        // two sharps evenly set, then a flat and a natural just as near: the first note's own
+        let (sharp, flat, natural) = (0xE262, 0xE260, 0xE261);
+        let g = |code: u32, x: f64| glyph(code, x, x + 0.8, 12.0);
+        let (s1, s2, f, n) = (
+            g(sharp, 10.0),
+            g(sharp, 11.0),
+            g(flat, 12.2),
+            g(natural, 12.2),
+        );
+        assert_eq!(opening_run(&[&s1, &s2, &f], 1.0).len(), 2);
+        assert_eq!(opening_run(&[&s1, &s2, &n], 1.0).len(), 2);
+        // naturals taking an old key away, then the new key's sharps: all the signature's
+        let (n1, n2) = (g(natural, 8.0), g(natural, 9.0));
+        let (t1, t2) = (g(sharp, 10.0), g(sharp, 11.0));
+        assert_eq!(opening_run(&[&n1, &n2, &t1, &t2], 1.0).len(), 4);
+        // a third sharp evenly set is the key's (D major's opening then A major's)
+        assert_eq!(opening_run(&[&s1, &s2, &g(sharp, 12.0)], 1.0).len(), 3);
     }
 
     #[test]
