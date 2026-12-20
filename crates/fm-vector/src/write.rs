@@ -251,6 +251,42 @@ pub fn write_voice_across(
 /// The pitches ties carry on, as {place: alteration}.
 pub type Carried = BTreeMap<i32, i32>;
 
+/// Blank time outside tuplets that comes in pieces no rest can be written in (a third of a
+/// beat where a triplet's note was beamed from the other staff, and the rest of the beat):
+/// a run of such pieces is one blank, where that one can be written.
+fn blanks_together(events: &[Ev]) -> Vec<Ev> {
+    let bare = |e: &Ev| {
+        e.rest == Rest::Blank
+            && e.grace.is_none()
+            && e.tuplets.is_empty()
+            && e.before.is_empty()
+            && e.after.is_empty()
+            && e.dynamic.is_none()
+    };
+    let mut out: Vec<Ev> = Vec::new();
+    let mut i = 0;
+    while i < events.len() {
+        let mut j = i + 1;
+        if bare(&events[i]) {
+            while j < events.len() && bare(&events[j]) {
+                j += 1;
+            }
+        }
+        let run = &events[i..j];
+        let unwritable = run.iter().any(|e| plain_lengths(e.written()).is_err());
+        let sum: Q = run.iter().map(|e| e.written()).sum();
+        if run.len() > 1 && unwritable && plain_lengths(sum).is_ok() {
+            let mut e = run[0].clone();
+            e.dur = sum;
+            out.push(e);
+        } else {
+            out.extend(run.iter().cloned());
+        }
+        i = j;
+    }
+    out
+}
+
 /// [`write_voice_across`], with the ties held over the notes that follow them (`~~`, `Ev::held`):
 /// `held_in` is the pitch each carries from the bar before, by place, for the note it lands on
 /// (`Ev::held_in`); the third thing given back is what this voice's carry on.
@@ -265,6 +301,8 @@ pub fn write_voice_held(
     beat: Q,
     change: Option<KeyChange>,
 ) -> Res<(String, Carried, Carried)> {
+    let merged = blanks_together(events);
+    let events = &merged[..];
     let mut said = change.is_none_or(|c| !c.say);
     let mut toks: Vec<String> = Vec::new();
     let mut out_ties = BTreeMap::new();
@@ -637,6 +675,29 @@ mod tests {
         v.remove(2);
         let (line, _) = write_voice(&v, 0, &[], &BTreeMap::new(), Q::ONE).unwrap();
         assert_eq!(line, "3:2{ c5/8 s/4 } c5/4", "{line}");
+    }
+
+    #[test]
+    fn blank_time_in_pieces_no_rest_is_written_in_is_one_blank() {
+        // a beat's blank time in two pieces outside any tuplet, a third and two thirds (where
+        // a triplet's note was beamed from the part's other staff): one quarter's blank
+        let c5 = 5 * 7;
+        let third = Q::new(1, 3);
+        let v = vec![
+            ev(c5, Q::ONE),
+            Ev::spacer(third, 10.0),
+            Ev::spacer(third * Q::int(2), 10.0),
+        ];
+        let (line, _) = write_voice(&v, 0, &[], &BTreeMap::new(), Q::ONE).unwrap();
+        assert_eq!(line, "c5/4 s/4", "{line}");
+        // pieces each of which can be written stay as they are
+        let v = vec![
+            ev(c5, Q::ONE),
+            Ev::spacer(Q::new(1, 2), 10.0),
+            Ev::spacer(Q::new(1, 2), 12.0),
+        ];
+        let (line, _) = write_voice(&v, 0, &[], &BTreeMap::new(), Q::ONE).unwrap();
+        assert_eq!(line, "c5/4 s/8 s/8", "{line}");
     }
 
     #[test]
