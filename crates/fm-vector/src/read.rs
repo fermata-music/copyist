@@ -2669,7 +2669,8 @@ fn read_system(
                 true => st.sp(),
                 false => mine[0].sp(),
             };
-            let ev = read_staff_bar(pg, &staff_glyphs[i], st, l, r, sp, &clef_runs[i])
+            let inner = (i > 0, i + 1 < mine.len());
+            let ev = read_staff_bar(pg, &staff_glyphs[i], st, l, r, sp, &clef_runs[i], inner)
                 .and_then(|ev| match ev.is_empty() {
                     true => Err(Untaken::new("a staff with nothing on it")),
                     false => Ok(ev),

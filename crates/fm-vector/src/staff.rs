@@ -675,6 +675,10 @@ fn ink_beams_flags(
     }
 }
 
+/// One staff's bar, from the glyphs of its band. `inner`: whether a staff of the system stands
+/// above it, below it (the band then reaches halfway to that staff, and a rest anywhere in it
+/// is this staff's: one set between a part's two staves, under the right hand's notes).
+#[allow(clippy::too_many_arguments)]
 pub fn read_staff_bar(
     pg: &Page,
     glyphs: &[Glyph],
@@ -683,6 +687,7 @@ pub fn read_staff_bar(
     r: f64,
     sp: f64,
     clefs: &[(f64, &'static str)],
+    inner: (bool, bool),
 ) -> Res<Vec<Ev>> {
     let (top, bottom) = (staff.top(), staff.bottom());
     let inside: Vec<Glyph> = glyphs
@@ -979,7 +984,7 @@ pub fn read_staff_bar(
         if let Some(d) = smufl::rest(g.code) {
             // (a half or whole rest of a third voice may hang a little further out)
             let out_to = if d >= Q::int(2) { 4.6 } else { 4.0 };
-            if top - out_to * sp <= g.y && g.y <= bottom + out_to * sp {
+            if (inner.0 || top - out_to * sp <= g.y) && (inner.1 || g.y <= bottom + out_to * sp) {
                 let mut c = Ev::new(Vec::new(), None, None);
                 c.rest = Rest::Printed(*g);
                 c.x = g.x0;
@@ -4492,7 +4497,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap()
+        read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap()
     }
 
     fn ink(evs: &[Ev]) -> Vec<&'static str> {
@@ -4515,6 +4530,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rest_set_far_toward_the_system_s_next_staff_is_this_staff_s() {
+        // a quarter, and an eighth rest a little more than four spaces under the staff (between
+        // a piano's two staves, under the right hand's notes): this staff's where another staff
+        // of the system stands below (its band reaches halfway to it), not under a system's
+        // last staff
+        let glyphs = vec![head(0xE0A4, 5.0, 22.0), head(0xE4E6, 12.0, 28.1)];
+        let pg = Page {
+            width: 600.0,
+            size: 4.0,
+            glyphs: glyphs.clone(),
+            vlines: vec![stem(6.2, 18.5, 22.0)],
+            ..Page::default()
+        };
+        let clefs = [(f64::MIN, "treble")];
+        let read = |inner: (bool, bool)| {
+            let st = staff_at_20();
+            let evs = read_staff_bar(&pg, &glyphs, &st, 0.0, 30.0, 1.0, &clefs, inner).unwrap();
+            evs.iter()
+                .filter(|e| matches!(e.rest, Rest::Printed(_)))
+                .count()
+        };
+        assert_eq!(read((false, true)), 1);
+        assert_eq!(read((false, false)), 0);
+        assert_eq!(read((true, false)), 0);
+    }
+
+    #[test]
     fn a_stem_no_head_hangs_from_is_a_doubt_on_the_bar() {
         let evs = read_with(Vec::new(), vec![stem(15.0, 18.0, 21.5)]);
         assert_eq!(ink(&evs), vec![crate::doubt::INK_STEM_BARE]);
@@ -4532,7 +4574,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let evs = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let evs = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ink(&evs).is_empty(), "{:?}", ink(&evs));
     }
 
@@ -4555,7 +4607,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].x, ev[1].x);
         let v = voices_of(ev, 1.0, Q::int(4), Some(30.0), false).unwrap();
@@ -4567,7 +4629,17 @@ mod tests {
             glyphs: apart.clone(),
             ..pg
         };
-        let ev = read_staff_bar(&pg, &apart, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &apart,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev[0].x != ev[1].x);
     }
 
@@ -4748,14 +4820,34 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev.len(), 1);
         // a quarter rest there is not this staff's
         let q = vec![Glyph {
             code: 0xE4E5,
             ..glyphs[0]
         }];
-        let ev = read_staff_bar(&pg, &q, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &q,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev.is_empty());
     }
 
@@ -4777,7 +4869,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].tremolo, Some(Trem::Start(3)));
         assert_eq!(ev[1].tremolo, Some(Trem::Stop));
@@ -4788,7 +4890,17 @@ mod tests {
             polys: vec![band(7.0, 15.4, 17.0, 0.05)],
             ..pg.clone()
         };
-        let ev = read_staff_bar(&thin, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &thin,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev.iter().all(|e| e.tremolo.is_none() && e.dur == Q::int(2)));
         // nor are strokes between a half and a dotted half: a tremolo's notes are written alike
         let mut unlike = glyphs.clone();
@@ -4803,7 +4915,17 @@ mod tests {
             glyphs: unlike.clone(),
             ..pg.clone()
         };
-        let ev = read_staff_bar(&mixed, &unlike, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &mixed,
+            &unlike,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev.iter().all(|e| e.tremolo.is_none()));
         assert_eq!((ev[0].dur, ev[1].dur), (Q::int(2), Q::int(3)));
         // (three of them are a tremolo's all the same, its other note not this one: in doubt)
@@ -4813,7 +4935,17 @@ mod tests {
             polys: vec![band(7.0, 15.4, 17.0, 0.5)],
             ..mixed.clone()
         };
-        let ev = read_staff_bar(&one, &unlike, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &one,
+            &unlike,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev.iter().all(|e| e.tremolo.is_none()));
         // (no tremolo's doubt: but a stroke across two stems that nothing takes is ink unused)
         let doubts: Vec<&str> = ev.iter().flat_map(|e| e.doubts.iter().copied()).collect();
@@ -4828,7 +4960,17 @@ mod tests {
             polys: vec![band(7.0, 15.4, 17.0, 0.5)],
             ..pg.clone()
         };
-        let ev = read_staff_bar(&crossed, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &crossed,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev.iter().all(|e| e.tremolo.is_none()));
     }
 
@@ -4850,7 +4992,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev[0].tremolo, Some(Trem::Start(3)));
         assert_eq!(ev[1].tremolo, Some(Trem::Stop));
         assert_eq!(ev[0].dur, Q::new(1, 2));
@@ -4860,7 +5012,17 @@ mod tests {
             polys: vec![band(7.6, 10.8, 17.0, 0.5)],
             ..pg.clone()
         };
-        let ev = read_staff_bar(&aside, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &aside,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert!(ev.iter().all(|e| e.tremolo.is_none() && e.dur == Q::ONE));
     }
 
@@ -4896,7 +5058,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev.len(), 4);
         for e in &ev {
             let first = e.x < 10.0;
@@ -4933,7 +5105,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev[0].dur, Q::new(1, 8));
     }
 
@@ -4963,7 +5145,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev[0].tremolo, Some(Trem::Single(2)));
         assert_eq!(ev[0].dur, Q::ONE);
     }
@@ -4984,7 +5176,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         let mut lens: Vec<Q> = ev.iter().map(|e| e.dur).collect();
         lens.sort();
         assert_eq!(lens, vec![Q::ONE, Q::int(2), Q::int(4)]);
@@ -5145,7 +5347,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev.len(), 2);
         assert_eq!(ev[0].grace, Some(false));
         assert_eq!(ev[1].grace, None);
@@ -5155,7 +5367,17 @@ mod tests {
             glyphs: glyphs.clone(),
             ..pg
         };
-        assert!(read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).is_err());
+        assert!(read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false)
+        )
+        .is_err());
     }
 
     fn three_at(x: f64, y: f64) -> Glyph {
@@ -5489,7 +5711,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let ev = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let ev = read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(ev.len(), 2);
         assert!(ev.iter().all(|e| e.up == Some(false) && e.heads.len() == 1));
     }
@@ -5578,7 +5810,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap()
+        read_staff_bar(
+            &pg,
+            &glyphs,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -5769,7 +6011,17 @@ mod tests {
                 ..Page::default()
             };
             let clefs = [(f64::MIN, "treble")];
-            read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap()
+            read_staff_bar(
+                &pg,
+                &glyphs,
+                &staff_at_20(),
+                0.0,
+                30.0,
+                1.0,
+                &clefs,
+                (false, false),
+            )
+            .unwrap()
         };
         let one = read(&[21.5]);
         assert_eq!((one.len(), one[0].dots_partial), (1, true));
@@ -5805,7 +6057,17 @@ mod tests {
                 ..Page::default()
             };
             let clefs = [(f64::MIN, "treble")];
-            read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap()
+            read_staff_bar(
+                &pg,
+                &glyphs,
+                &staff_at_20(),
+                0.0,
+                30.0,
+                1.0,
+                &clefs,
+                (false, false),
+            )
+            .unwrap()
         };
         let mut two = read(&[19.5]);
         two.sort_by_key(|e| e.heads.len());
@@ -5826,7 +6088,17 @@ mod tests {
             ..Page::default()
         };
         let clefs = [(f64::MIN, "treble")];
-        let one = read_staff_bar(&pg, &with, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
+        let one = read_staff_bar(
+            &pg,
+            &with,
+            &staff_at_20(),
+            0.0,
+            30.0,
+            1.0,
+            &clefs,
+            (false, false),
+        )
+        .unwrap();
         assert_eq!(one.len(), 1);
     }
 
