@@ -49,7 +49,9 @@ natively.
    programs show every letter on its own, some a whole line in one string
    placed a syllable at a time), lines under a voice's staff become verse
    lines, and hyphens and extender lines drawn after a syllable say whether
-   the word goes on or the syllable is held. Syllables are matched to the
+   the word goes on or the syllable is held. Two words set in one string with their space squeezed out, the second
+   starting inside the first, are two words where the document draws that
+   letter pair side by side elsewhere (a kerned pair stays one word). Syllables are matched to the
    sung notes in order by where they stand. A song with no voice part (easy
    piano) takes the words between the piano's staves when most systems have
    them.

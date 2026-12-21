@@ -59,6 +59,25 @@ pub fn kerned_pairs<'a>(pages: impl IntoIterator<Item = &'a Page>) -> BTreeSet<K
         .collect()
 }
 
+/// The letter pairs a document draws side by side, unkerned, inside one text-showing
+/// operation: where such a pair is drawn back into itself in another place, that is a space
+/// squeezed out, not a kerning.
+pub fn plain_pairs<'a>(pages: impl IntoIterator<Item = &'a Page>) -> BTreeSet<Kern> {
+    let mut out = BTreeSet::new();
+    for w in pages.into_iter().flat_map(|pg| pg.letters.windows(2)) {
+        let (p, l) = (&w[0], &w[1]);
+        let size = l.size.max(p.size);
+        if p.run == l.run
+            && (l.size - p.size).abs() <= 0.01 * size
+            && (l.base - p.base).abs() <= 0.2 * size
+            && (l.x0 - p.x1).abs() <= 0.01 * size
+        {
+            out.insert(pair_key(p.ch, l.ch, size));
+        }
+    }
+    out
+}
+
 fn pair_key(a: char, b: char, size: f64) -> Kern {
     (a, b, (size * 10.0).round() as i64)
 }
@@ -91,6 +110,14 @@ pub fn words_of(pg: &Page) -> Vec<Word> {
             &own
         }
     };
+    let own_plain;
+    let plain = match &pg.plain {
+        Some(k) => k,
+        None => {
+            own_plain = plain_pairs([pg]);
+            &own_plain
+        }
+    };
     let mut piece: Vec<&crate::page::Letter> = Vec::new();
     let flush = |piece: &mut Vec<&crate::page::Letter>, out: &mut Vec<Word>| {
         if !piece.is_empty() {
@@ -116,6 +143,12 @@ pub fn words_of(pg: &Page) -> Vec<Word> {
                 || (l.base - p.base).abs() > 0.2 * p.size
                 || gap > 0.05 * size
                 || gap < -0.25 * size // a jump back: the next syllable, placed on its own
+                // a letter drawn back into the one before it in one string, a pair the
+                // document draws unkerned elsewhere: a word set so close that its space is gone
+                || (p.run == l.run
+                    && gap < -0.04 * size
+                    && !kern
+                    && plain.contains(&pair_key(p.ch, l.ch, size)))
         });
         if breaks {
             flush(&mut piece, &mut out);
@@ -201,6 +234,23 @@ mod tests {
         pg.letters.extend(letters("fa", 0.0, 3)); // same run, jumping back
         let w: Vec<String> = words_of(&pg).into_iter().map(|w| w.text).collect();
         assert_eq!(w, ["lo", "rami", "su", "do", "fa"]);
+    }
+
+    #[test]
+    fn two_words_set_so_close_that_the_second_starts_inside_the_first_are_two() {
+        // "have reach'd" in one string, the space gone and "r" drawn back over the "e"
+        let mut pg = Page {
+            letters: letters("have", 0.0, 1),
+            ..Page::default()
+        };
+        pg.letters.extend(letters("reach", 19.4, 1));
+        // the page draws "e" and "r" side by side elsewhere; a pair it never draws so is
+        // kerned, one string and one word
+        pg.letters.extend(letters("ever", 60.0, 2));
+        pg.letters.extend(letters("Yo", 90.0, 3));
+        pg.letters.extend(letters("u", 99.4, 3));
+        let w: Vec<String> = words_of(&pg).into_iter().map(|w| w.text).collect();
+        assert_eq!(w, ["have", "reach", "ever", "You"]);
     }
 
     /// The words of `pieces` (text, x, run), on one baseline, in that order.

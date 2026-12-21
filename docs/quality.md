@@ -404,6 +404,30 @@ add 49 texts to golden's tests record (376 to 425), and the texts compiled go fr
 moves: 0 of 1,190 files differ from main's reader (gen, realopen, cpdl, synth), and `same.py`
 says SAME on the golden frozen at 260ca07, which stands. No kept-back set was scored.
 
+### 20 Dec: two words set with their space squeezed out (`far-away-words`), and `r17` joins `realopen`
+
+A bass line of the Shorchor edition of Maria Lindsay Bliss's "Far away" sets "have reach'd" in
+one string with the space gone and the "r" drawn 0.06 of the size back over the "e"; the reader
+gave "havereach'd" and left a note without a word. A letter drawn back into the one before it
+inside one string now breaks the word where the document draws that pair side by side elsewhere
+(`words.rs`; a kerned pair such as "Ye" stays whole). The fix has a unit test of made-up letters.
+
+Measured: against main's reader (d140139), `against.py` over the sets before the PDF was added says
+SAME: 0 of 1,190 files differ (gen 894, realopen 15, cpdl 161, synth 120); no reading in the sets
+changed. `same.py` at main said SAME before, on the golden frozen at 260ca07.
+
+The PDF the change was made for is added to the open set `realopen` as `r17` (Finale; the
+edition's own notice reads "Edition and engraving (c) 2021 SHORCHOR ... may be freely distributed,
+duplicated, performed and recorded under the terms of use", and the owner allows it in the open
+set). It has no MusicXML key, so it is read and held by hash (as `realopen` is) and not scored. Its
+one changed line: the bass, "They havereach'd _ a fair- er" became "They have reach'd a fair- er"
+(`against.py` over realopen with `r17`: 1 reading differs, 3 files of 18, `r17`'s; the other 15
+are the same, and the staves' bars right, wrong and unread are the same, 721, 14 and 6). Not mended
+and not looked at further: its bar 72 has a grace note after the bar's last note and an accidental
+that none of the notes took, so 6 staves' bars of its 77 are left unread and said so. Golden was
+frozen again for `r17` alone: the other 1,190 files and the texts are the same lines; the golden
+before is kept beside it as `before-far-away-2026-12-20`. No kept-back set was scored.
+
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
