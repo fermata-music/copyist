@@ -1784,11 +1784,12 @@ impl<'a> Device<'a> for Collect {
     fn pop_transparency_group(&mut self) {}
 }
 
-/// How far a staff's gaps may differ and its lines still be evenly set: a tenth of a gap, and
-/// 0.35 for a small staff's (a rehearsal piano's under a choir, its lines three apart), whose
-/// heights are known to a tenth each.
+/// How far a staff's gaps may differ and its lines still be evenly set: a tenth of a gap, and at
+/// least 0.45. A driver sets the lines on its own grid (0.24 apart at 300 dots an inch, so that a
+/// staff's gaps are 4.08 and 4.32), and heights known to a tenth each put two gaps up to 0.2
+/// further apart.
 fn even(gap: f64) -> f64 {
-    (0.1 * gap).max(0.35)
+    (0.1 * gap).max(0.45)
 }
 
 /// Whether five rows of long lines start and end together, as a staff's lines do: the lines
@@ -2036,6 +2037,26 @@ mod tests {
                 .map(|&y| HLine {
                     x0: 88.6,
                     x1: 552.6,
+                    y,
+                    w: 0.24,
+                })
+                .collect(),
+            ..Page::default()
+        };
+        assert_eq!(pg.staves().len(), 1);
+    }
+
+    #[test]
+    fn a_staff_s_lines_on_a_coarse_grid_are_even() {
+        // lines on a grid of 0.24, their gaps 4.08 and 4.32: 4.0 and 4.4 between heights known
+        // to a tenth
+        let pg = Page {
+            width: 612.0,
+            hlines: [424.16, 428.24, 432.56, 436.64, 440.96]
+                .iter()
+                .map(|&y| HLine {
+                    x0: 44.9,
+                    x1: 567.2,
                     y,
                     w: 0.24,
                 })
