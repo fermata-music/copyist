@@ -804,6 +804,98 @@ fn bundles(lines: Vec<(f64, f64, f64, f64)>) -> Vec<(f64, f64, f64, f64)> {
         .collect()
 }
 
+/// The ties and slurs a driver fills as piles of level slices, each a device's pixel tall
+/// (Finale's by PSCRIPT.DRV and Distiller 3), taken out of the level lines and the shapes: slices
+/// that touch, one row on the next, that make an arch: thin over its middle, and there well over
+/// or under its two ends. `sp`: the staff space.
+fn sliced_curves(hlines: &mut Vec<HLine>, polys: &mut Vec<Outline>, sp: f64) -> Vec<Curve> {
+    const TALL: f64 = 0.3;
+    // (x0, x1, y, whether a level line, its place there)
+    let mut slices: Vec<(f64, f64, f64, bool, usize)> = Vec::new();
+    for (i, l) in hlines.iter().enumerate() {
+        if l.w <= TALL && l.x1 - l.x0 < 60.0 * sp {
+            slices.push((l.x0, l.x1, l.y, true, i));
+        }
+    }
+    for (i, p) in polys.iter().enumerate() {
+        let (x0, x1) = (p.iter()).fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.0), a.1.max(q.0)));
+        let (y0, y1) = (p.iter()).fold((f64::MAX, f64::MIN), |a, q| (a.0.min(q.1), a.1.max(q.1)));
+        if p.len() == 4 && y1 - y0 <= TALL {
+            slices.push((x0, x1, (y0 + y1) / 2.0, false, i));
+        }
+    }
+    slices.sort_by(|a, b| a.2.total_cmp(&b.2));
+    // the piles: each slice's pile is named by one of its slices
+    let mut pile: Vec<usize> = (0..slices.len()).collect();
+    fn head(pile: &mut [usize], mut i: usize) -> usize {
+        while pile[i] != i {
+            pile[i] = pile[pile[i]];
+            i = pile[i];
+        }
+        i
+    }
+    for i in 0..slices.len() {
+        for j in i + 1..slices.len() {
+            let (a, b) = (slices[i], slices[j]);
+            if b.2 - a.2 > TALL {
+                break;
+            }
+            if b.2 - a.2 > 0.05 && a.0 <= b.1 + 0.1 && b.0 <= a.1 + 0.1 {
+                let (h, k) = (head(&mut pile, i), head(&mut pile, j));
+                pile[k] = h;
+            }
+        }
+    }
+    let mut piles: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..slices.len() {
+        let h = head(&mut pile, i);
+        piles.entry(h).or_default().push(i);
+    }
+    let mut curves = Vec::new();
+    let (mut lines, mut shapes) = (BTreeSet::new(), BTreeSet::new());
+    for of in piles.values() {
+        let mine = || of.iter().map(|&i| slices[i]);
+        let (x0, x1) = mine().fold((f64::MAX, f64::MIN), |a, s| (a.0.min(s.0), a.1.max(s.1)));
+        let (y0, y1) = mine().fold((f64::MAX, f64::MIN), |a, s| (a.0.min(s.2), a.1.max(s.2)));
+        if of.len() < 3 || x1 - x0 < 1.2 * sp || y1 - y0 > 0.6 * (x1 - x0) {
+            continue;
+        }
+        let left = mine()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(0.0, |s| s.2);
+        let right = mine()
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or(0.0, |s| s.2);
+        let mid = (x0 + x1) / 2.0;
+        let (top, foot) = mine()
+            .filter(|s| s.0 <= mid && mid <= s.1)
+            .fold((f64::MAX, f64::MIN), |a, s| (a.0.min(s.2), a.1.max(s.2)));
+        let rise = (left + right) / 2.0 - (top + foot) / 2.0;
+        if top > foot || foot - top > 0.5 * sp || rise.abs() < 0.1 * sp {
+            continue;
+        }
+        curves.push(Curve {
+            x0,
+            y0,
+            x1,
+            y1,
+            ya: left,
+            yb: right,
+        });
+        for s in mine() {
+            match s.3 {
+                true => lines.insert(s.4),
+                false => shapes.insert(s.4),
+            };
+        }
+    }
+    let mut i = 0;
+    hlines.retain(|_| (!lines.contains(&i), i += 1).0);
+    let mut i = 0;
+    polys.retain(|_| (!shapes.contains(&i), i += 1).0);
+    curves
+}
+
 /// A slanted line as stroked: its ends (the left first) and its width.
 type Slant = (f64, f64, f64, f64, f64);
 
@@ -1384,6 +1476,9 @@ impl Collect {
         }
         // (lengths in points, for a page whose noteheads are their usual size: scaled with them)
         let frames = frames_of(&vlines, if size > 0.0 { size / 20.0 } else { 1.0 });
+        if self.curves.is_empty() && size > 0.0 {
+            self.curves = sliced_curves(&mut self.hlines, &mut self.polys, size / 4.0);
+        }
         let (hlines, diagonals, beams) = bundled_beams(self.hlines, self.diagonals);
         self.polys.extend(beams);
         // a filled shape as thin as a stem and as tall is a stem drawn as an outline (it is among
@@ -2306,6 +2401,38 @@ mod tests {
         assert_eq!(slanted, vec![(400.0, 90.0, 430.0, 80.0, 0.5)]);
         assert_eq!(beams.len(), 2);
         assert!(beams.iter().all(|b| b.len() == 4));
+    }
+
+    #[test]
+    fn a_tie_filled_as_level_slices_is_a_curve() {
+        // a tie over d5 to the next bar's, as Finale's driver fills it; and under it a staff
+        // line, a ledger line, and a slanted beam in slices, which are none
+        let line = |x0: f64, x1: f64, y: f64| HLine { x0, x1, y, w: 0.24 };
+        let mut hlines = vec![
+            line(155.3, 163.7, 61.8),
+            line(151.2, 167.6, 62.0),
+            line(149.1, 170.0, 62.2),
+            line(146.9, 152.7, 62.5),
+            line(166.4, 171.9, 62.5),
+            line(146.2, 149.1, 62.7),
+            line(170.0, 172.8, 62.7),
+            line(39.0, 576.0, 64.7),
+            line(200.0, 206.0, 90.0),
+        ];
+        hlines.extend((0..12).map(|k| {
+            let x = 300.0 + 2.0 * k as f64;
+            line(x, x + 6.0, 100.0 + 0.24 * k as f64)
+        }));
+        let rect =
+            |x0: f64, x1: f64, y: f64| vec![(x0, y), (x1, y), (x1, y + 0.24), (x0, y + 0.24)];
+        let mut polys = vec![rect(144.8, 146.2, 62.84), rect(172.6, 174.3, 62.84)];
+        polys.extend([rect(144.3, 145.5, 63.08), rect(173.6, 174.8, 63.08)]);
+        let curves = sliced_curves(&mut hlines, &mut polys, 3.43);
+        assert_eq!(curves.len(), 1);
+        let c = curves[0];
+        assert!((c.x0 - 144.3).abs() < 1e-6 && (c.x1 - 174.8).abs() < 1e-6);
+        assert!(c.over() && c.level(3.43));
+        assert_eq!((hlines.len(), polys.len()), (14, 0));
     }
 
     #[test]
