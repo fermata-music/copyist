@@ -1187,7 +1187,8 @@ pub fn read_staff_bar(
         }
     }
     // pitches: the place on the staff, counted from the bottom line, by the clef the head stands
-    // after
+    // after; by the staff's own space, not `sp`, the system's where the two are close: capella
+    // sets instruments 0.92 of the voices' size, half a step out at the sixth place up
     let base_at = |x: f64| {
         let c = clefs
             .iter()
@@ -1210,7 +1211,7 @@ pub fn read_staff_bar(
         c.place_of = c
             .heads
             .iter()
-            .map(|h| base_at(h.x0) + ((bottom - h.y) / (sp / 2.0)).round() as i32)
+            .map(|h| base_at(h.x0) + ((bottom - h.y) / (staff.sp() / 2.0)).round() as i32)
             .collect();
         c.places = c
             .place_of
@@ -4512,6 +4513,27 @@ mod tests {
         let evs = read_with(vec![head(0xE240, 6.2, 18.5)], Vec::new());
         assert_eq!(evs[0].dur, Q::new(1, 2));
         assert!(ink(&evs).is_empty(), "{:?}", ink(&evs));
+    }
+
+    #[test]
+    fn a_note_high_over_a_slightly_small_staff_is_at_its_own_staff_s_place() {
+        // an instrument's staff 0.92 of the voices' size, read with the system's space (1.0): a
+        // whole note above the first ledger line, eleven places up (b5), not ten
+        let small = 0.92;
+        let st = Staff {
+            lines: [4.0, 3.0, 2.0, 1.0, 0.0].map(|k| 24.0 - k * small),
+            ..staff_at_20()
+        };
+        let glyphs = vec![head(0xE0A2, 5.0, 24.0 - 11.0 * small / 2.0)];
+        let pg = Page {
+            width: 600.0,
+            size: 4.0,
+            glyphs: glyphs.clone(),
+            ..Page::default()
+        };
+        let clefs = [(f64::MIN, "treble")];
+        let evs = read_staff_bar(&pg, &glyphs, &st, 0.0, 30.0, 1.0, &clefs).unwrap();
+        assert_eq!(evs[0].places, vec![smufl::clef_bottom("treble") + 11]);
     }
 
     #[test]
