@@ -1498,6 +1498,14 @@ fn frames_of(vlines: &[VLine], u: f64) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
+/// The commonest width of `counts` (the thinnest of equals).
+fn commonest(counts: &BTreeMap<i64, usize>) -> Option<i64> {
+    counts
+        .iter()
+        .max_by_key(|(w, n)| (**n, -**w))
+        .map(|(w, _)| *w)
+}
+
 impl Page {
     /// The width that parts a stem from a barline: a barline is drawn at least this wide, a stem
     /// thinner. A thirteenth of a staff space, or more where the page's stems (its commonest
@@ -1506,28 +1514,58 @@ impl Page {
         (0.13 * sp).max(self.stem_width(sp) + 0.05)
     }
 
-    /// The width of the page's commonest upright line of a stem's length; 0 with none.
+    /// The width of the page's stems: its commonest upright line of a stem's length; 0 with none.
+    /// Where some staves are set small, their stems (and their barlines, no longer than a stem on
+    /// a full-sized staff) may be thinner and the commonest: then the full-sized staves' stems,
+    /// the widest lines of which six or more, and most, stand at noteheads.
     pub fn stem_width(&self, sp: f64) -> f64 {
         // (as long as a stem: a barline drawn staff by staff is as tall as the staff)
-        let usual = self.commonest_width(|len| len > 2.0 * sp && len < 3.9 * sp);
-        if usual > 0.0 {
-            return usual;
+        let usual = commonest(&self.widths(|len| len > 2.0 * sp && len < 3.9 * sp));
+        if let Some(usual) = usual {
+            // (a chord's stem may be as long as the staff is tall, or longer)
+            let of_a_stem = |len: f64| len > 2.0 * sp && len < 8.0 * sp;
+            return (self.widths(of_a_stem).iter().rev())
+                .take_while(|(w, _)| **w > usual + 4)
+                .filter(|(_, n)| **n >= 6)
+                .find(|(w, n)| {
+                    let at = self.at_heads(**w, of_a_stem, sp);
+                    at >= 6 && at * 2 > **n
+                })
+                .map_or(usual, |(w, _)| *w) as f64
+                / 100.0;
         }
         // a page of chords alone has no stem so short: its stems are the lines longer than a
         // staff is tall, and shorter than two staves
-        self.commonest_width(|len| len > 4.15 * sp && len < 8.0 * sp)
+        commonest(&self.widths(|len| len > 4.15 * sp && len < 8.0 * sp))
+            .map_or(0.0, |w| w as f64 / 100.0)
     }
 
-    /// The commonest width of the page's upright lines whose length `is_stem` says yes to.
-    fn commonest_width(&self, is_stem: impl Fn(f64) -> bool) -> f64 {
+    /// How many of the page's upright lines whose length `is_stem` says yes to are of each width
+    /// (in hundredths of a point).
+    fn widths(&self, is_stem: impl Fn(f64) -> bool) -> BTreeMap<i64, usize> {
         let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
         for v in self.vlines.iter().filter(|v| is_stem(v.y1 - v.y0)) {
             *counts.entry((v.w * 100.0).round() as i64).or_default() += 1;
         }
         counts
-            .iter()
-            .max_by_key(|(w, n)| (**n, -**w))
-            .map_or(0.0, |(w, _)| *w as f64 / 100.0)
+    }
+
+    /// How many upright lines of the width `w` whose length `is_stem` says yes to have a notehead
+    /// at an end.
+    fn at_heads(&self, w: i64, is_stem: impl Fn(f64) -> bool, sp: f64) -> usize {
+        let heads: Vec<&Glyph> = (self.glyphs.iter())
+            .filter(|g| smufl::head(g.code).is_some())
+            .collect();
+        (self.vlines.iter())
+            .filter(|v| (v.w * 100.0).round() as i64 == w)
+            .filter(|v| is_stem(v.y1 - v.y0))
+            .filter(|v| {
+                heads.iter().any(|h| {
+                    ((v.x - h.x1).abs() < 0.25 * sp && (h.y - v.y1).abs() < 0.6 * sp)
+                        || ((v.x - h.x0).abs() < 0.25 * sp && (h.y - v.y0).abs() < 0.6 * sp)
+                })
+            })
+            .count()
     }
 
     /// Whether a point stands in a guitar chord frame.
@@ -2306,6 +2344,41 @@ mod tests {
         assert_eq!(slanted, vec![(400.0, 90.0, 430.0, 80.0, 0.5)]);
         assert_eq!(beams.len(), 2);
         assert!(beams.iter().all(|b| b.len() == 4));
+    }
+
+    #[test]
+    fn a_page_with_small_staves_has_the_full_sized_staves_stems_width() {
+        // a space of 4: on small staves twenty stems and twelve barlines 0.5 wide, no longer
+        // than a stem; on full-sized ones six chords' stems 0.6 wide, a notehead at the foot of
+        // each. The barlines are thinner than those
+        let line = |x: f64, len: f64, w: f64| VLine {
+            x,
+            y0: 100.0,
+            y1: 100.0 + len,
+            w,
+        };
+        let mut vlines: Vec<VLine> = (0..20).map(|k| line(10.0 * k as f64, 10.0, 0.5)).collect();
+        vlines.extend((0..12).map(|k| line(300.0 + 10.0 * k as f64, 14.3, 0.5)));
+        vlines.extend((0..6).map(|k| line(500.0 + 10.0 * k as f64, 22.0, 0.6)));
+        let heads = (0..6).map(|k| Glyph {
+            code: 0xE0A4,
+            x0: 495.0 + 10.0 * k as f64,
+            x1: 500.0 + 10.0 * k as f64,
+            y: 122.0,
+            size: 16.0,
+        });
+        let pg = Page {
+            vlines: vlines.clone(),
+            glyphs: heads.collect(),
+            ..Page::default()
+        };
+        assert_eq!(pg.stem_width(4.0), 0.6);
+        // (wide lines with no notehead at them are barlines, not stems)
+        let bare = Page {
+            vlines,
+            ..Page::default()
+        };
+        assert_eq!(bare.stem_width(4.0), 0.5);
     }
 
     #[test]
