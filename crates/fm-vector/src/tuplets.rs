@@ -61,12 +61,38 @@ fn free(e: &Ev) -> bool {
     timed(e) && e.tuplets.is_empty() && e.tremolo.is_none()
 }
 
-/// The bar's notes and rests in turn, then each stem's voice alone with the rests.
+/// The bar's notes and rests in turn, then each stem's voice alone with the rests. Where both
+/// stems' voices have notes, a printed rest goes with the voice whose heads it stands nearer
+/// (an upper voice's eighth rest between a lower voice's triplets is not one of them).
 fn lanes(evs: &[Ev], one: bool) -> Vec<Vec<usize>> {
+    let heads_y = |up: bool| {
+        let ys: Vec<f64> = (evs.iter())
+            .filter(|e| e.up == Some(up))
+            .flat_map(|e| e.heads.iter().map(|h| h.y))
+            .collect();
+        (!ys.is_empty()).then(|| ys.iter().sum::<f64>() / ys.len() as f64)
+    };
+    let (upper, lower) = (heads_y(true), heads_y(false));
+    let rest_with = |e: &Ev, up: bool| match (&e.rest, upper, lower) {
+        (Rest::Printed(g), Some(a), Some(b)) => {
+            let (mine, other) = if up { (a, b) } else { (b, a) };
+            (g.y - mine).abs() <= (g.y - other).abs()
+        }
+        _ => true,
+    };
     let mut out: Vec<Vec<usize>> = Vec::new();
     for lane in [None, Some(true), Some(false)] {
         let l: Vec<usize> = (0..evs.len())
-            .filter(|&i| timed(&evs[i]) && (lane.is_none() || evs[i].up != lane.map(|u: bool| !u)))
+            .filter(|&i| {
+                timed(&evs[i])
+                    && match lane {
+                        None => true,
+                        Some(up) => match evs[i].up {
+                            Some(u) => u == up,
+                            None => rest_with(&evs[i], up),
+                        },
+                    }
+            })
             .collect();
         if !out.contains(&l) {
             out.push(l);
@@ -1221,6 +1247,80 @@ mod tests {
         // the part's other staff unread: a voice may pass between the two, and nothing is read
         other.staves[2] = None;
         assert!(unnumbered(&evs, &[], &other, &bar(&n, &seen, 3)).is_none());
+    }
+
+    #[test]
+    fn an_upper_voice_s_rest_among_a_lower_voice_s_triplets_is_not_one_of_them() {
+        // 4/4, a hand's two voices: over twelve unmarked triplet eighths (stems down, two of
+        // them rests), a half, an eighth, an eighth rest and a quarter rest (stems up). The
+        // upper voice's eighth rest stands between two of the triplets' notes.
+        let t = Q::new(1, 3);
+        let at = |e: &mut Ev, y: f64| {
+            for h in e.heads.iter_mut() {
+                h.y = y;
+            }
+            if let Rest::Printed(g) = &mut e.rest {
+                g.y = y;
+            }
+        };
+        let low = |x: f64| {
+            let mut e = note(x, half(), false);
+            at(&mut e, 24.0);
+            e
+        };
+        let rest_at = |x: f64, d: Q, y: f64| {
+            let mut e = rest(x, d);
+            at(&mut e, y);
+            e
+        };
+        let mut evs = vec![
+            note(1.8, Q::int(2), true),
+            rest_at(1.8, half(), 24.0),
+            low(4.4),
+            low(7.0),
+            low(9.6),
+            low(12.2),
+            low(14.8),
+            note(17.4, half(), true),
+            rest_at(17.4, half(), 24.0),
+            low(20.0),
+            rest_at(21.3, half(), 17.0),
+            low(22.6),
+            low(25.2),
+            rest_at(25.2, Q::ONE, 17.0),
+            low(27.8),
+            low(30.4),
+        ];
+        for (k, beam) in [(2, 1), (3, 1), (4, 2), (5, 2), (6, 2), (9, 3), (11, 3)] {
+            evs[k].beam_polys.insert(beam);
+        }
+        for k in [12, 14, 15] {
+            evs[k].beam_polys.insert(4);
+        }
+        for k in [0, 7] {
+            at(&mut evs[k], 18.0);
+        }
+        // a triplet marked before on the staff: a rest and two beamed eighths
+        let mut marked = vec![rest(0.0, t)];
+        marked.extend(beamed_at(&[3.0, 6.0], t, 7));
+        for e in &mut marked {
+            e.tuplets.push((3, 2, 9999));
+        }
+        // the other staves' quarters, on the beats
+        let other = beside(&[
+            (1.8, Q::ZERO),
+            (9.6, Q::ONE),
+            (17.4, Q::int(2)),
+            (25.2, Q::int(3)),
+        ]);
+        let (n, seen) = (names(), vec![Vec::new(); 3]);
+        let mut b = bar(&n, &seen, 4);
+        b.right = Some(33.0);
+        let (_, voices) = unnumbered(&evs, &marked, &other, &b).unwrap();
+        let lower = voices.iter().find(|v| v.len() == 12).unwrap();
+        assert!(lower
+            .iter()
+            .all(|e| e.takes() == t && !e.tuplets.is_empty()));
     }
 
     #[test]
