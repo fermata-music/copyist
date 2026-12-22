@@ -2476,13 +2476,13 @@ pub fn ways_by_search(events: &[Ev], sp: f64, bar_len: Q, want: usize) -> Vec<Ve
 }
 
 /// Three or four voices where the stems part only two (a held note, a moving voice and an
-/// inner one that enters late): the notes stemmed one way, with some of the rests, are one
-/// voice that fills the bar with what is printed, and every other note stands at the place of
-/// one of that voice's notes or rests, so starts with it, and ends where another of them starts
-/// or with the bar. Those notes are as many more voices
-/// as sound at once, each with blank time before and after its notes. Read so only where each
-/// way of choosing the full voice that does this starts every note alike; not in a bar that
-/// may be short, nor with small notes.
+/// inner one that enters late): the notes stemmed one way (or, where a voice's stems turn, the
+/// beamed notes), with some of the rests, are one voice that fills the bar with what is
+/// printed, and every other note stands at the place of one of that voice's notes or rests, so
+/// starts with it, and ends where another of them starts or with the bar. Those notes are as
+/// many more voices as sound at once, each with blank time before and after its notes. Read
+/// so only where each way of choosing the full voice that does this starts every note alike;
+/// not in a bar that may be short, nor with small notes.
 fn voices_by_a_full_one(events: &[Ev], sp: f64, bar_len: Q, short: bool) -> Option<Vec<Vec<Ev>>> {
     // (nor with a dot that may be another note's: the lengths are then not sure)
     let unsure =
@@ -2508,11 +2508,16 @@ fn voices_by_a_full_one(events: &[Ev], sp: f64, bar_len: Q, short: bool) -> Opti
     // (each note's start, by its index, and the voices)
     type Reading = (Vec<(usize, Q)>, Vec<Vec<Ev>>);
     let mut found: Option<Reading> = None;
-    for up in [true, false] {
+    // (the full voice: the notes stemmed one way, or else the beamed ones, a voice whose stems
+    // turn, beside notes beamed to nothing)
+    for up in [Some(true), Some(false), None] {
         for way in 0..1u32 << rests.len() {
             let in_full = |i: usize| match rests.iter().position(|&r| r == i) {
                 Some(k) => way >> k & 1 == 1,
-                None => evs[i].up == Some(up),
+                None => match up {
+                    Some(_) => evs[i].up == up,
+                    None => !evs[i].beam_polys.is_empty(),
+                },
             };
             let full: Vec<usize> = (0..evs.len()).filter(|&i| in_full(i)).collect();
             let others: Vec<usize> = (0..evs.len()).filter(|&i| !in_full(i)).collect();
@@ -5746,6 +5751,39 @@ mod tests {
         let mut unsure = events;
         unsure[3].dots_partial = true;
         assert!(voices_by_a_full_one(&unsure, 1.0, Q::int(4), false).is_none());
+    }
+
+    #[test]
+    fn a_voice_whose_stems_turn_is_the_full_one_by_its_beams() {
+        // 2/4: six triplet eighths, a rest and two beamed notes stemmed up, then three beamed
+        // stemmed down; over the rest, a quarter of another voice, beamed to nothing, and then
+        // nothing of that voice printed
+        let t = Q::new(1, 3);
+        let mut triplets = vec![rest(1.0, 17.0, t)];
+        for (x, up, beam) in [
+            (3.5, true, 1),
+            (6.0, true, 1),
+            (8.5, false, 2),
+            (11.0, false, 2),
+            (13.5, false, 2),
+        ] {
+            let mut e = note(x, 22.0, t, up);
+            e.beam_polys.insert(beam);
+            triplets.push(e);
+        }
+        for e in &mut triplets {
+            e.tuplets.push((3, 2, 1));
+        }
+        let mut events = vec![note(1.0, 18.0, Q::ONE, true)];
+        events.extend(triplets);
+        let voices = voices_by_a_full_one(&events, 1.0, Q::int(2), false).unwrap();
+        assert_eq!(voices.len(), 2);
+        let shape =
+            |v: &[Ev]| -> Vec<(Q, bool)> { v.iter().map(|e| (e.dur, e.is_note())).collect() };
+        let quarter = voices.iter().find(|v| v.len() == 2).unwrap();
+        assert_eq!(shape(quarter), vec![(Q::ONE, true), (Q::ONE, false)]);
+        assert_eq!(quarter[1].rest, Rest::Blank);
+        assert!(voices.iter().any(|v| v.len() == 6));
     }
 
     #[test]
