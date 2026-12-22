@@ -814,7 +814,9 @@ type Outline = Vec<(f64, f64)>;
 /// beams among them: where a driver draws a line as a bundle of strokes it draws a beam so too,
 /// level or slanted, and a bundle over 1.2 thick is no line but a filled bar (as a level box
 /// filled is a line up to 1.2 deep: `level_fill`). Those are given as shapes, as a beam filled
-/// is, and are not among the lines. A line stroked thick in one piece stays the line it was.
+/// is, and are not among the lines. A line stroked thick in one piece stays the line it was. A
+/// thinner slanted bundle is one line, as a level one is (a hairpin's side, drawn in ten strokes:
+/// each pair of them was read as a hairpin).
 fn bundled_beams(
     hlines: Vec<HLine>,
     diagonals: Vec<Slant>,
@@ -842,6 +844,7 @@ fn bundled_beams(
             .then(a.1.total_cmp(&b.1))
     });
     let mut taken = vec![false; diagonals.len()];
+    let mut diagonals = diagonals;
     let mut k = 0;
     while k < order.len() {
         let first = diagonals[order[k]];
@@ -869,6 +872,17 @@ fn bundled_beams(
             for &i in &order[k..n] {
                 taken[i] = true;
             }
+        } else if n - k >= 3 {
+            for &i in &order[k + 1..n] {
+                taken[i] = true;
+            }
+            diagonals[order[k]] = (
+                first.0,
+                (first.1 + last.1) / 2.0,
+                first.2,
+                (first.3 + last.3) / 2.0,
+                last.1 - first.1 + first.4,
+            );
         }
         k = n;
     }
@@ -2306,6 +2320,23 @@ mod tests {
         assert_eq!(slanted, vec![(400.0, 90.0, 430.0, 80.0, 0.5)]);
         assert_eq!(beams.len(), 2);
         assert!(beams.iter().all(|b| b.len() == 4));
+    }
+
+    #[test]
+    fn a_thin_slanted_bundle_is_one_line() {
+        // a hairpin's side drawn as ten hairlines, each 0.06 under the last (a driver's stroke
+        // half a point wide), and a lone stroke beside it
+        let mut slants: Vec<Slant> = (0..10)
+            .map(|k| 100.0 + 0.06 * k as f64)
+            .map(|y| (200.0, y, 250.0, y - 3.0, 0.06))
+            .collect();
+        slants.push((300.0, 90.0, 330.0, 80.0, 0.5));
+        let (_, slanted, beams) = bundled_beams(Vec::new(), slants);
+        assert!(beams.is_empty());
+        assert_eq!(slanted.len(), 2);
+        let side = slanted.iter().find(|d| d.0 == 200.0).unwrap();
+        assert!((side.1 - 100.27).abs() < 1e-6 && (side.3 - 97.27).abs() < 1e-6);
+        assert!((side.4 - 0.6).abs() < 1e-6, "{}", side.4);
     }
 
     #[test]
