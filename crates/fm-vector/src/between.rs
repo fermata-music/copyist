@@ -423,6 +423,9 @@ fn each_alone(two: &Two, evs: &[Vec<Ev>; 2], pick: &Pick) -> Option<[Vec<Vec<Ev>
 /// ([`passing::line_between`]; a staff that read alone and has a tuplet now is read with the
 /// line). With a tuplet nothing printed shows, only where no time is made up but for the
 /// line's on the staff it has left: a voice with blank time is nothing but tuplets and blank.
+/// (A tuplet nothing shows of the same ratio and value as one a beam or number shows in the
+/// bar is shown by it: the line's first triplet, a rest and two eighths beamed across from it,
+/// among triplets each on a beam.)
 fn with_a_line(two: &Two, evs: &[Vec<Ev>; 2], pick: &Pick) -> Option<[Vec<Vec<Ev>>; 2]> {
     let again: [Option<Vec<Vec<Ev>>>; 2] = [0, 1].map(|s| {
         let touched = touched(evs, pick, s);
@@ -442,7 +445,11 @@ fn with_a_line(two: &Two, evs: &[Vec<Ev>; 2], pick: &Pick) -> Option<[Vec<Vec<Ev
     let [a, b] = passing::line_between(&p)?;
     let [ra, rb] = again;
     let voices = [a.or(ra)?, b.or(rb)?];
-    let unshown = two.strict || pick.groups.iter().any(|g| !g.shown);
+    let value = |g: &Group| two.events[g.members[0].0][g.members[0].1].dur;
+    let kin = |g: &Group| {
+        (pick.groups.iter()).any(|h| h.shown && h.ratio == g.ratio && value(h) == value(g))
+    };
+    let unshown = two.strict || pick.groups.iter().any(|g| !g.shown && !kin(g));
     let made_up = |v: &Vec<Ev>| {
         v.iter().any(|e| e.rest == Rest::Blank)
             && (v.iter().any(|e| timed(e) && e.tuplets.is_empty()) || !v.iter().any(timed))
@@ -807,6 +814,26 @@ mod tests {
         assert!(line.iter().all(|e| !e.tuplets.is_empty()));
         // with a plain quarter after the rest's triplet in place of the beam of three, the
         // triplet would be a guess beside plain notes: nothing is read
+        let mut plain = lower[..3].to_vec();
+        plain.push(note(9.0, 40.0, Q::ONE, true));
+        assert!(read_pair(&two(&upper, &plain, 2)).is_none());
+    }
+
+    #[test]
+    fn a_triplet_nothing_marks_beside_one_a_beam_shows_lets_another_voice_be_timed() {
+        // the rest above and the two eighths below, then three on a beam; on the upper staff a
+        // voice of its own, a quarter that enters with the beam of three, nothing printed
+        // before it. The rest's triplet is as the beam's: the quarter's hidden time is read.
+        let (mut upper, lower) = rest_above();
+        upper.push(note(9.0, 8.0, Q::ONE, true));
+        let (evs, voices) = read_pair(&two(&upper, &lower, 2)).unwrap();
+        assert!(evs[0][0].tuplets.len() == 1 && evs[0][0].dur == Q::new(1, 3));
+        let quarter = voices[0]
+            .iter()
+            .find(|v| v.iter().any(|e| e.is_note()))
+            .unwrap();
+        assert_eq!(starts(quarter), vec![(Q::ONE, true)]);
+        // the triplet a guess beside plain notes still reads nothing
         let mut plain = lower[..3].to_vec();
         plain.push(note(9.0, 40.0, Q::ONE, true));
         assert!(read_pair(&two(&upper, &plain, 2)).is_none());
