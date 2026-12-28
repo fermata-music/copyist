@@ -151,7 +151,12 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
     };
     let n = full.staves.len();
     let pg = &pages[full.page];
-    let shapes = shapes_of(pg, &full.staves);
+    // two staves each named for itself are no piano's
+    let apart = systems
+        .iter()
+        .filter(|s| s.staves.len() == n)
+        .any(|s| named_apart(&pages[s.page], &s.staves));
+    let shapes = shapes_of(pg, &full.staves, !apart);
     // words under a staff anywhere in the score make it a voice
     let mut sung = vec![0usize; n];
     for s in systems.iter().filter(|s| s.staves.len() == n) {
@@ -204,8 +209,9 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
 }
 
 /// A system's staves in groups, each a part's: staves the bars' barlines join are one piano's
-/// (two at a time), a staff alone a part of its own.
-fn shapes_of(pg: &Page, staves: &[Staff]) -> Vec<Vec<usize>> {
+/// (two at a time), a staff alone a part of its own. `piano`: whether the last two of more than
+/// two staves joined, with no brace drawn, are a piano's.
+fn shapes_of(pg: &Page, staves: &[Staff], piano: bool) -> Vec<Vec<usize>> {
     let sp = staves[0].sp();
     let left = staves.iter().map(|s| s.left).fold(f64::MAX, f64::min);
     // groups of staves the barlines join
@@ -224,6 +230,8 @@ fn shapes_of(pg: &Page, staves: &[Staff]) -> Vec<Vec<usize>> {
     for g in groups {
         if let Some(pairs) = &braced {
             shapes.extend(crate::choir::split(&g, pairs));
+        } else if g.len() > 2 && !piano {
+            shapes.extend(g.iter().map(|&i| vec![i]));
         } else if g.len() > 2 {
             for &i in &g[..g.len() - 2] {
                 shapes.push(vec![i]);
@@ -234,6 +242,21 @@ fn shapes_of(pg: &Page, staves: &[Staff]) -> Vec<Vec<usize>> {
         }
     }
     shapes
+}
+
+/// Whether each of a system's last two staves has a name printed beside its own lines (an
+/// orchestra's cello and bass): a piano's one name stands between its two.
+fn named_apart(pg: &Page, staves: &[Staff]) -> bool {
+    let words = words_of(pg);
+    let named = |st: &Staff| {
+        words.iter().any(|w| {
+            w.x1 < st.left - 0.5 * st.sp()
+                && st.top() < w.base
+                && w.base < st.bottom() + 0.5 * st.sp()
+                && w.text.chars().filter(|c| c.is_alphabetic()).count() > 2
+        })
+    };
+    staves.len() > 2 && staves[staves.len() - 2..].iter().all(named)
 }
 
 /// Whether two printed names of a part are one name: the same letters, or one written short
@@ -272,7 +295,7 @@ pub(crate) fn parts_shown(
     parts: &[Part],
     named: bool,
 ) -> Vec<Vec<usize>> {
-    let shapes = shapes_of(pg, staves);
+    let shapes = shapes_of(pg, staves, parts.iter().any(|p| p.kind == Kind::Piano));
     let names = printed_names(pg, staves, &shapes);
     let size = |p: &Part| if p.kind == Kind::Piano { 2 } else { 1 };
     let fit = |k: usize, j: usize| -> Option<i32> {
@@ -600,6 +623,51 @@ mod tests {
         assert_eq!(name_of(pieces, 1.0), "Soprano I");
         // (the later systems print none, and are not to be known by one)
         assert!(got.iter().all(|p| p.printed.is_none()));
+    }
+
+    #[test]
+    fn joined_staves_each_named_for_itself_are_no_piano() {
+        // three staves the barlines run through, no brace; the names beside the last two
+        let page = |names: &[(&str, f64)]| Page {
+            width: 120.0,
+            vlines: [20.0, 60.0, 100.0]
+                .map(|x| VLine {
+                    x,
+                    y0: 10.0,
+                    y1: 34.0,
+                    w: 0.2,
+                })
+                .to_vec(),
+            letters: names
+                .iter()
+                .flat_map(|(t, base)| printed(t, 5.0, *base))
+                .collect(),
+            ..Page::default()
+        };
+        let sys = |page: usize| System {
+            page,
+            staves: vec![staff(10.0), staff(20.0), staff(30.0)],
+        };
+        let kinds = |pages: &[Page]| -> Vec<Kind> {
+            let systems: Vec<System> = (0..pages.len()).map(sys).collect();
+            parts(pages, &systems).into_iter().map(|p| p.kind).collect()
+        };
+        // named at the first system only: three parts
+        let apart = page(&[("Cello", 22.5), ("Bass", 32.5)]);
+        assert_eq!(kinds(&[apart.clone(), page(&[])]), vec![Kind::Other; 3]);
+        // one name between the two, or none: a piano under a part of its own
+        for names in [&[("Piano", 27.5)][..], &[]] {
+            assert_eq!(kinds(&[page(names)]), [Kind::Other, Kind::Piano]);
+        }
+        // a short system of the score with no piano shows none
+        let three = [
+            part("I", Kind::Other, None),
+            part("I2", Kind::Other, None),
+            part("I3", Kind::Other, None),
+            part("I4", Kind::Other, None),
+        ];
+        let shown = parts_shown(&apart, &sys(0).staves, &three, true);
+        assert!(shown.iter().all(|c| c.len() == 3));
     }
 
     #[test]
