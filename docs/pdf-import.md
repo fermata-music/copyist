@@ -241,7 +241,10 @@ land on (the next note has an accidental of its own, or other notes of the
 voice come between), unless it ends by its heads as a tie's does. Over a
 system's end a level curve is a tie's half and a slanting one a slur's; a
 tie the next system does not take up (no note at its place) is taken out of
-the system before. A small note's curve to a note of full size is a grace
+the system before. A slur drawn to a system's end that stops over the last
+note there, with no curve in the next system to go on with it, ends at that
+note. A curve in the gap between two systems is the one's whose heads its
+ends lie nearer. A small note's curve to a note of full size is a grace
 note's slur, however short. One thing the page does not tell: a slur
 between two neighbouring notes of one pitch is drawn as a tie is, and is
 read as one.

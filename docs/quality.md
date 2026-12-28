@@ -470,6 +470,20 @@ now left unread. The golden is to be frozen again at the merge. No kept-back set
 
 Not mended: a name printed for each of two joined staves and no more ("T." and "B.", a voice and
 a guitar) is still a piano's, its name the two together (0132, 0194, c16, c42).
+
+Three more, a commit each, found by setting the two readings beside their pages:
+
+- A tie over the next system's top staff was a slur between two notes of this one's last staff
+  (1326, bars 2 and 12). A curve in the gap is the system's whose heads its ends lie nearer.
+- A slur drawn to a system's end was taken to run on, and was left out where nothing in the next
+  system went on with it (1577, bar 31, three of them). Where it stops over the staff's last note
+  it ends there.
+- "Creative Commons Attribution 3.0" at a page's foot was the last staff's words (1577, bar 7).
+
+Against the reader before them, no staff's bar moves in any open set. Of the slurs' starts and
+ends, the ones not in the key: gen 388 to 343, realopen 51 to 18, cpdl 143 to 130; the right ones
+as before (36,340, 307, 1,679). Two of gen's (0236, bar 68) go from "wrong staff" to missing: the
+slur read there was the system above's, and the piano's own had not been read.
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
