@@ -484,6 +484,18 @@ Against the reader before them, no staff's bar moves in any open set. Of the slu
 ends, the ones not in the key: gen 388 to 343, realopen 51 to 18, cpdl 143 to 130; the right ones
 as before (36,340, 307, 1,679). Two of gen's (0236, bar 68) go from "wrong staff" to missing: the
 slur read there was the system above's, and the piano's own had not been read.
+
+Merged the same day. Both PDFs join the open set `realopen` as `r18` (1326, Bach's BWV 675, CC
+BY-SA 3.0) and `r19` (1577, CC BY 3.0), LilyPond's; with no MusicXML key they are held by hash and
+not scored. Golden was frozen again: 203 readings of the 397 before moved (gen 172, realopen 3,
+cpdl 28, synth none), most of them in their parts' names alone, and `r18` and `r19` are new; the
+tests' texts are the same lines, and the texts compiled go from 807 to 809. The golden before is
+kept beside it as `before-bach-samples-2026-12-28`.
+
+Gen's lyrics go from 50,206 syllables right to 51,227 of 53,152, with 1,761 extra to 1,865: the
+tenors and basses that were a piano's hands (0111, 0117, 0241, 0243, 0244, 0250, 0251, 0257) have
+their words. Not mended: a playing word over such a voice's staff is left out, where the piano's
+had it ("dolce" twice in 0241, "sempre" once in 0243).
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
