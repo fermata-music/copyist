@@ -1153,6 +1153,29 @@ fn starts_by_a_head(x0: f64, cy: f64, heads: &[Glyph], sp: f64) -> bool {
     })
 }
 
+/// Whether a curve's ends lie nearer the heads of another system on the page than any of this
+/// one's (`ours`, `others`: heads as (left edge, height)). An end past `edges`, the system's
+/// first note and its right end, is by no note and is not asked.
+fn nearer_the_others(
+    c: &crate::page::Curve,
+    ours: &[(f64, f64)],
+    others: &[(f64, f64)],
+    edges: (f64, f64),
+) -> bool {
+    let ends: Vec<(f64, f64)> = [(c.x0, c.ya), (c.x1, c.yb)]
+        .into_iter()
+        .filter(|e| edges.0 <= e.0 && e.0 <= edges.1)
+        .collect();
+    let reach = |hs: &[(f64, f64)]| -> f64 {
+        (ends.iter())
+            .map(|e| {
+                (hs.iter().map(|h| (h.0 - e.0).abs() + (h.1 - e.1).abs())).fold(1e18, f64::min)
+            })
+            .sum()
+    };
+    !ends.is_empty() && reach(others) < reach(ours)
+}
+
 /// How far a slur's end at `x` stands from a note across the staff. The end stands over (or
 /// under) the middle of the note's heads or, where the slur is on the side the stem points to
 /// (`over` and stemmed up, or under and stemmed down), anywhere between that and the stem:
@@ -2760,6 +2783,23 @@ fn read_system(
         let cy = (c.y0 + c.y1) / 2.0;
         if pg.in_frame((c.x0 + c.x1) / 2.0, cy) {
             continue; // a guitar frame's dot
+        }
+        // (one in the gap to the system above or below that lies by that system's notes is its)
+        let outside = (ceiling > 0.0 && c.y1 < top0) || (floor > 0.0 && c.y0 > bot_last);
+        if outside {
+            let ours: Vec<(f64, f64)> = (per_bar.iter().flatten().flatten())
+                .filter(|e| e.is_note())
+                .flat_map(|e| e.heads.iter().map(|h| (h.x0, h.y)))
+                .collect();
+            let others: Vec<(f64, f64)> = (pg.glyphs.iter())
+                .filter(|g| smufl::head(g.code).is_some())
+                .filter(|g| g.y < top0 || g.y > bot_last)
+                .map(|g| (g.x0, g.y))
+                .filter(|h| !ours.contains(h))
+                .collect();
+            if nearer_the_others(c, &ours, &others, (first_event - sp, right - sp)) {
+                continue;
+            }
         }
         // the staff whose noteheads stand nearest the curve's two ends
         let reach = |i: usize| -> f64 {
@@ -5457,6 +5497,26 @@ mod tests {
             slur_end_outside(&up, 26.0, false),
         );
         assert!((a - 0.5).abs() < 1e-9 && (b - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_curve_by_the_next_systems_notes_is_that_systems() {
+        // a tie over two heads of the system below, four spaces under this one's
+        let c = crate::page::Curve {
+            x0: 11.0,
+            y0: 48.0,
+            x1: 19.0,
+            y1: 49.0,
+            ya: 49.0,
+            yb: 49.0,
+        };
+        let ours = [(10.0, 38.0), (20.0, 38.0)];
+        let others = [(10.0, 50.0), (20.0, 50.0)];
+        assert!(nearer_the_others(&c, &ours, &others, (0.0, 100.0)));
+        assert!(!nearer_the_others(&c, &others, &ours, (0.0, 100.0)));
+        // an end past the system's edge is by no note; with none left nothing is said
+        assert!(nearer_the_others(&c, &ours, &others, (15.0, 100.0)));
+        assert!(!nearer_the_others(&c, &ours, &others, (50.0, 100.0)));
     }
 
     #[test]
