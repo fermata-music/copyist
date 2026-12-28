@@ -142,6 +142,8 @@ struct Carry {
     slurs: BTreeMap<String, u32>,
     /// staff -> the stem of the note the last of them leaves (its voice).
     slur_stems: BTreeMap<String, Option<bool>>,
+    /// The slurs run to a system's end that stop over its last note.
+    slur_stops: Vec<SlurStop>,
     /// A repeat's start at the end of the system before.
     starts_with: Option<&'static str>,
     next_bar: i64,
@@ -817,6 +819,9 @@ fn read_pass(
         // a curve run off the system before that its next system does not take up as a tie (no
         // note there at its place) was a slur's or a mark's: the tie goes
         // and a slur or tie that pairs with nothing (a curve misread) is taken out, and said
+        let slur_stops: Vec<SlurStop> = (carry.slur_stops.iter().chain(&read.slur_stops))
+            .cloned()
+            .collect();
         let mut tries = 0;
         let first = read.last_bar - read.bars.len() as i64 + 1;
         let mut notes_text = notes_text;
@@ -832,7 +837,9 @@ fn read_pass(
             }
             tries += 1;
             let all = format!("{done}\n{notes_text}");
-            if unties_last(&mut done, &e, first, &all) {
+            if unties_last(&mut done, &e, first, &all)
+                || ends_at_its_stop(&mut done, &mut notes_text, &e, &slur_stops)
+            {
                 continue;
             }
             if let Some(what) = crate::dashes::mend(&mut done, &mut notes_text, &e) {
@@ -905,7 +912,8 @@ fn read_pass(
                 let stuck =
                     carry.partial && tries > 6 && (e.contains("hairpin") || e.contains("ottava"));
                 let mended = tries <= 48
-                    && (crate::dashes::mend(&mut done, &mut with, &e).is_some()
+                    && (ends_at_its_stop(&mut done, &mut with, &e, &slur_stops)
+                        || crate::dashes::mend(&mut done, &mut with, &e).is_some()
                         || (stuck
                             && without_lines_or_bars(&mut done, &mut with, &e, &mut blanked)
                                 .is_some())
@@ -1230,6 +1238,16 @@ fn common_keys(keys: &crate::key::Keys, before: i32) -> Vec<i32> {
         .collect()
 }
 
+/// A slur drawn to a system's end that stops over the staff's last note there: where the next
+/// system has no curve to go on with it, it ends at that note.
+#[derive(Clone, Debug, PartialEq)]
+struct SlurStop {
+    staff: String,
+    /// The bar it leaves from, and the system's last.
+    from: i64,
+    to: i64,
+}
+
 /// One system read: its bars' heads and staves' lines, ready to be written.
 struct SystemRead {
     fifths: i32,
@@ -1256,6 +1274,7 @@ struct SystemRead {
     ends_with_start: Option<&'static str>,
     slurs_out: BTreeMap<String, u32>,
     slur_stems: BTreeMap<String, Option<bool>>,
+    slur_stops: Vec<SlurStop>,
     slurs_in_left: BTreeMap<String, u32>,
     ties_out: BTreeMap<(String, usize), BTreeMap<i32, i32>>,
     /// staff -> the places tied over the system's end, from whichever of its voices.
@@ -1453,6 +1472,7 @@ impl SystemRead {
         }
         self.slurs_out.retain(|k, _| !staves.contains(k));
         self.slur_stems.retain(|k, _| !staves.contains(k));
+        self.slur_stops.retain(|s| !staves.contains(&s.staff));
         self.slurs_in_left.retain(|k, _| !staves.contains(k));
         self.ties_out.retain(|k, _| !staves.contains(&k.0));
         self.tied_over.retain(|k, _| !staves.contains(k));
@@ -1510,6 +1530,7 @@ impl SystemRead {
         for (k, v) in &self.slur_stems {
             carry.slur_stems.insert(k.clone(), *v);
         }
+        carry.slur_stops.extend(self.slur_stops.iter().cloned());
         carry.starts_with = self.ends_with_start;
         carry.next_bar = self.last_bar + 1;
     }
@@ -2762,6 +2783,7 @@ fn read_system(
     }
     let mut slurs_out: BTreeMap<String, u32> = BTreeMap::new();
     let mut slur_stems: BTreeMap<String, Option<bool>> = BTreeMap::new();
+    let mut stops: Vec<(String, usize)> = Vec::new();
     let bot_last = mine.last().unwrap().bottom();
     let mut curve_doubts: Vec<(usize, usize, usize, &'static str)> = Vec::new();
     let mut curve_no = 0u32;
@@ -3121,6 +3143,17 @@ fn read_system(
         }
         if c.x1 > right - sp {
             slur_stems.insert(name.clone(), ev(lefts).up);
+            let last = (notes.iter().map(|&p| (p.0, ev(p).x))).fold((0, f64::MIN), |a, b| {
+                if (b.0, b.1) > a {
+                    b
+                } else {
+                    a
+                }
+            });
+            let at_last = rights.0 + 1 == groups.len() && last.1 - ev(rights).x < 0.5 * sp;
+            if rights != lefts && at_last && beside(rights, c.x1) < 0.3 * sp {
+                stops.push((name.clone(), lefts.0));
+            }
             per_bar[lefts.0][si][lefts.1].slur_open += 1;
             *slurs_out.entry(name).or_default() += 1; // it goes on into the next system
             continue;
@@ -4118,10 +4151,25 @@ fn read_system(
     }
     let mut slurs_in_left = BTreeMap::new();
     for (k, v) in slurs_in {
+        // (one that stopped over the last note before, with no curve here to go on with it,
+        // is not open any more)
+        let stopped = (carry.slur_stops.iter())
+            .filter(|s| s.staff == k && s.to + 1 == first_number)
+            .count();
+        let v = v.saturating_sub(stopped as u32);
         if v > 0 {
             slurs_in_left.insert(k, v);
         }
     }
+    let slur_stops = (stops.into_iter())
+        .filter_map(|(staff, b)| {
+            Some(SlurStop {
+                staff,
+                from: bars.get(b)?.number,
+                to: bars.last()?.number,
+            })
+        })
+        .collect();
     let first_bar_start = if bars.is_empty() {
         None
     } else {
@@ -4165,6 +4213,7 @@ fn read_system(
         ends_with_start: styles.last().and_then(|s| s.1),
         slurs_out,
         slur_stems,
+        slur_stops,
         slurs_in_left,
         ties_out: ties,
         tied_over,
@@ -5107,6 +5156,68 @@ fn mark_number(s: &str, k: usize) -> String {
         .collect()
 }
 
+/// A compile error naming a slur that never ends, where the slur was seen to stop over its
+/// staff's last note in a system: its end written at that note. Whether it was.
+fn ends_at_its_stop(done: &mut String, text: &mut String, msg: &str, stops: &[SlurStop]) -> bool {
+    let named = || -> Option<(&str, i64)> {
+        let (_, rest) = msg.split_once("a slur in ")?;
+        let (voice, rest) = rest.split_once(" from bar ")?;
+        Some((voice, rest.strip_suffix(" never ends")?.parse().ok()?))
+    };
+    let Some((voice, from)) = named() else {
+        return false;
+    };
+    let staff = voice.split('/').next().unwrap_or(voice);
+    let Some(stop) = stops.iter().find(|s| {
+        s.from == from && (s.staff == staff || staff.strip_suffix(".1") == Some(s.staff.as_str()))
+    }) else {
+        return false;
+    };
+    for s in [text, done] {
+        if let Some((a, b)) = voice_line(s, &stop.to.to_string(), voice) {
+            let Some(k) = slur_end_place(&s[a..b], stop.from == stop.to) else {
+                return false;
+            };
+            s.insert(a + k, ')');
+            return true;
+        }
+    }
+    false
+}
+
+/// Where in a voice's line its last note takes a slur's end: after its marks, before its beam.
+/// None where it has no note, or none after the slur's start (`begun` in this line).
+fn slur_end_place(line: &str, begun: bool) -> Option<usize> {
+    let start = line.find(':')? + 1;
+    let (mut quoted, mut chord, mut from) = (false, false, start);
+    let mut last: Option<(usize, usize)> = None;
+    for (i, c) in (line[start..].char_indices().map(|(i, c)| (start + i, c)))
+        .chain(std::iter::once((line.len(), ' ')))
+    {
+        match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '<' if !line[..i].ends_with('\\') => chord = true,
+            '>' if chord => chord = false,
+            c if c.is_whitespace() && !chord => {
+                let tok = &line[from..i];
+                let note = tok.starts_with(|c: char| ('a'..='g').contains(&c) || c == '<');
+                if note && tok.contains('/') {
+                    last = Some((from, i));
+                }
+                from = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    let (a, b) = last?;
+    if begun && marks_in(line, '(').last().is_none_or(|&k| k >= a) {
+        return None;
+    }
+    let tok = &line[a..b];
+    Some(a + tok.trim_end_matches(['(', '[', ']']).len())
+}
+
 /// A compile error naming a slur or a tie that does not pair: that mark taken out of the
 /// system's text, or of the text before it. What was taken out, or None.
 fn unpair(done: &mut String, text: &mut String, msg: &str) -> Option<String> {
@@ -5517,6 +5628,44 @@ mod tests {
         // an end past the system's edge is by no note; with none left nothing is said
         assert!(nearer_the_others(&c, &ours, &others, (15.0, 100.0)));
         assert!(!nearer_the_others(&c, &ours, &others, (50.0, 100.0)));
+    }
+
+    #[test]
+    fn a_slur_that_stops_over_a_systems_last_note_ends_there() {
+        let stops = [SlurStop {
+            staff: "B".into(),
+            from: 3,
+            to: 3,
+        }];
+        let msg = "a slur in B.1/1 from bar 3 never ends";
+        let mut done = "bar 3\nB: d3/4~ d3/8 e3/16( d3/16 c3/32[ b2/32]\n".to_string();
+        let mut text = "bar 4\nB: c3/1\n".to_string();
+        assert!(ends_at_its_stop(&mut done, &mut text, msg, &stops));
+        assert_eq!(done, "bar 3\nB: d3/4~ d3/8 e3/16( d3/16 c3/32[ b2/32)]\n");
+        assert_eq!(text, "bar 4\nB: c3/1\n");
+        // one that was not seen to stop is left to be taken out
+        let other = "a slur in B.1/1 from bar 2 never ends";
+        assert!(!ends_at_its_stop(&mut done, &mut text, other, &stops));
+    }
+
+    #[test]
+    fn a_slurs_end_goes_on_the_lines_last_note() {
+        let put = |l: &str, begun: bool| {
+            slur_end_place(l, begun).map(|k| format!("{})<{}", &l[..k], &l[k..]))
+        };
+        // before the beam's end, and past rests, words and a tuplet's brace
+        assert_eq!(
+            put("P.1: c4/8( d4/8-.] } r/4 \\> _\"a b/c\"", true).as_deref(),
+            Some("P.1: c4/8( d4/8-.)<] } r/4 \\> _\"a b/c\"")
+        );
+        // a chord is one note, and a slur that starts there ends before it does
+        assert_eq!(
+            put("P: r/2 <c4 e4>/2(", false).as_deref(),
+            Some("P: r/2 <c4 e4>/2)<(")
+        );
+        // no note after the slur's start, or none at all
+        assert_eq!(put("P: c4/2 d4/2(", true), None);
+        assert_eq!(put("P: R", false), None);
     }
 
     #[test]
@@ -6003,6 +6152,7 @@ mod tests {
             ends_with_start: None,
             slurs_out: BTreeMap::new(),
             slur_stems: BTreeMap::new(),
+            slur_stops: Vec::new(),
             slurs_in_left: BTreeMap::new(),
             ties_out: BTreeMap::new(),
             tied_over: BTreeMap::new(),
@@ -6067,6 +6217,7 @@ mod tests {
             ends_with_start: None,
             slurs_out: BTreeMap::from([("V".to_string(), 1)]),
             slur_stems: BTreeMap::new(),
+            slur_stops: Vec::new(),
             slurs_in_left: BTreeMap::new(),
             ties_out: BTreeMap::new(),
             tied_over: BTreeMap::new(),
@@ -6136,6 +6287,7 @@ mod tests {
             ends_with_start: None,
             slurs_out: BTreeMap::new(),
             slur_stems: BTreeMap::new(),
+            slur_stops: Vec::new(),
             slurs_in_left: BTreeMap::new(),
             ties_out: BTreeMap::new(),
             tied_over: BTreeMap::new(),
