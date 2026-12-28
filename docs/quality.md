@@ -445,6 +445,31 @@ ending: the fix is held by its unit tests alone until 1326 joins a set. No kept-
 scored. Known and not mended, on the same two: 1326's bar 12 (upper staff) is left unread, and
 bar 13 with it by a tie; 1577's instruments' names are lost, and some of its tempo words are read
 as lyrics.
+### 28 Dec: what else the two Bach samples showed (`bach-samples`)
+
+Four faults, a commit each, on Mutopia 1326 (organ) and 1577 (orchestra), both LilyPond 2.10:
+
+- A third voice's lone note, set a head's width aside of the one it sounds with, left its bar
+  unread, and the next with it by a tie. It is read, after every other way of reading the bar has
+  failed (tried sooner, it took a bar of the work set from a tuplet with no number printed).
+- The parts' names were taken from the last full system; many programs print them at the first
+  only. A name on several lines is read from the top, and a word its kerning parted is joined.
+- The last two staves of a system whose barlines run through it, with no brace drawn, were taken
+  for a piano. Where each has its own name beside it they are two parts.
+- "Adagio e sempre piano." under an oboe counted as four words sung. A tempo's words do not.
+
+1326: all 50 bars read (two were not). 1577: twelve parts named as printed, no piano, no lyrics;
+its notes the same in all 470 of its staves' lines.
+
+Against main's reader, in staves' bars: gen 50,570 to 50,572 right, wrong 103 as before; realopen
+721 to 722, wrong 14 as before; cpdl 12,177 to 12,178, wrong 255 as before; synth unchanged. No
+song has more wrong. Most of the files that differ do so in their parts' names alone. In c39, c45
+and 0250 a choir's two low voices were a piano and are voices now; in c39, which has bars at 76,
+242 and 248 that do not add up in its time as read, some staves half read with blank time are
+now left unread. The golden is to be frozen again at the merge. No kept-back set was scored.
+
+Not mended: a name printed for each of two joined staves and no more ("T." and "B.", a voice and
+a guitar) is still a piano's, its name the two together (0132, 0194, c16, c42).
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
