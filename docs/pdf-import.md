@@ -60,7 +60,8 @@ natively.
    put on the bar they open; "To Coda", "Fine", "D.S. al Coda", "D.C. al
    Fine" and their kind on the bar whose barline they end at; an ending's
    number ("1.", "1, 2") with the bracket line over it on the bars under
-   that line. The coda sign printed beside "To Coda" is that jump's. On the
+   that line (LilyPond sets the number in its music font, not as text: `1.2.`
+   and `1.-3.` are lists). The coda sign printed beside "To Coda" is that jump's. On the
    easy-piano song (a segno, To Coda, endings 1, 2 and 3, D.S. al Coda, a
    coda with its own endings) the score plays as written: 1-50, 21-50,
    21-49, 51, 21-34, 52-62, 55-61, 63-64.

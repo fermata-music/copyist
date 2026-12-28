@@ -428,6 +428,23 @@ that none of the notes took, so 6 staves' bars of its 77 are left unread and sai
 frozen again for `r17` alone: the other 1,190 files and the texts are the same lines; the golden
 before is kept beside it as `before-far-away-2026-12-20`. No kept-back set was scored.
 
+### 28 Dec: LilyPond's endings, their numbers set in its music font (`lilypond-endings`)
+
+LilyPond sets an ending's "1." in its music font, and the reader looked for the number among the
+page's words only: the endings were lost with no notice, and the score played through both. Its
+small digits, and the stops, commas and hyphens among them, are now read as an ending's number
+where they stand by a bracket (`1.2.` and `1.-3.` as lists).
+
+Found on Mutopia 1326 (Bach, BWV 675; LilyPond 2.10; CC BY-SA 3.0): it played 1-20, 3-50 (68
+bars) and now plays 1-20, 3-18, 21-50 (66), as printed; no note of it changed. Mutopia 1577
+(BWV 1046, second movement; no endings) reads as before.
+
+Measured: 0 of 1,193 files differ from main's reader (gen 894, realopen 18, cpdl 161, synth 120),
+and `same.py` says SAME on the golden as it stands. So no score of the open sets has such an
+ending: the fix is held by its unit tests alone until 1326 joins a set. No kept-back set was
+scored. Known and not mended, on the same two: 1326's bar 12 (upper staff) is left unread, and
+bar 13 with it by a tie; 1577's instruments' names are lost, and some of its tempo words are read
+as lyrics.
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |
