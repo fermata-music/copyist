@@ -2617,6 +2617,82 @@ fn voices_by_a_full_one(events: &[Ev], sp: f64, bar_len: Q, short: bool) -> Opti
     Some(voices)
 }
 
+/// Two voices that fill the bar, and one note of a third that sounds with a note of theirs and is
+/// then gone: stemmed as that note is, with no beam, it is set aside of it (to the right, stems
+/// up; to the left, stems down) so that the stems do not meet. It starts with that note and
+/// ends where another of the two voices' notes starts, or with the bar; the rest of its voice is
+/// blank time. Only where one note of the bar stands so; not with small notes or a dot that may
+/// be another note's. Not for a bar that may be short, and only for one that no other way reads
+/// (a tuplet with no number printed, a voice passing between the staves).
+pub fn voices_and_one_aside(
+    events: &[Ev],
+    sp: f64,
+    bar_len: Q,
+    right: Option<f64>,
+) -> Option<Vec<Vec<Ev>>> {
+    let unsure =
+        |e: &Ev| e.grace.is_some() || e.rest == Rest::Blank || e.dots_shared > 0 || e.dots_partial;
+    if events.iter().any(unsure) {
+        return None;
+    }
+    // (the note set aside, the note it stands by)
+    let mut aside: Vec<(usize, usize)> = Vec::new();
+    for (i, e) in events.iter().enumerate() {
+        let Some(up) = e.up.filter(|_| e.is_note() && e.beam_polys.is_empty()) else {
+            continue;
+        };
+        let by = events.iter().position(|f| {
+            let off = if up { e.x - f.x } else { f.x - e.x };
+            f.is_note() && f.up == e.up && (0.6 * sp..1.7 * sp).contains(&off)
+        });
+        aside.extend(by.map(|j| (i, j)));
+    }
+    let [(i, j)] = aside[..] else {
+        return None;
+    };
+    let (one, by) = (&events[i], &events[j]);
+    let mut others = events.to_vec();
+    others.remove(i);
+    let mut voices = voices_untimed(others, sp, bar_len, right, false).ok()?;
+    if voices.len() != 2 {
+        return None;
+    }
+    let mut starts: Vec<Q> = vec![bar_len];
+    let mut at = None;
+    for v in &voices {
+        let mut t = Q::ZERO;
+        for e in v {
+            if e.is_note() && e.x == by.x && e.y() == by.y() {
+                at = Some(t);
+            }
+            starts.push(t);
+            t += e.takes();
+        }
+    }
+    let at = at?;
+    let end = at + one.takes();
+    if !starts.contains(&end) {
+        return None;
+    }
+    let mut third = vec![one.clone()];
+    if at > Q::ZERO {
+        third.insert(0, Ev::spacer(at, one.x - 0.01));
+    }
+    if end < bar_len {
+        third.push(Ev::spacer(bar_len - end, one.x + 0.01));
+    }
+    if !third.iter().all(|e| e.is_note() || gap_writable(e.dur)) {
+        return None;
+    }
+    voices.push(third);
+    let height = |v: &Vec<Ev>| {
+        let ys: Vec<f64> = v.iter().filter(|e| e.is_note()).map(|e| e.y()).collect();
+        ys.iter().sum::<f64>() / ys.len().max(1) as f64
+    };
+    voices.sort_by(|a, b| height(a).total_cmp(&height(b)));
+    Some(voices)
+}
+
 /// Pairs of notes starting together in two voices whose heights cross the voices' order by
 /// mean height.
 fn crossings(evs: &[Ev], assign: &[u8], k: usize) -> usize {
@@ -5746,6 +5822,38 @@ mod tests {
         let mut unsure = events;
         unsure[3].dots_partial = true;
         assert!(voices_by_a_full_one(&unsure, 1.0, Q::int(4), false).is_none());
+    }
+
+    #[test]
+    fn a_note_set_aside_is_a_third_voice_s_last() {
+        // three quarters: over a held half and a quarter, a line of eighths; by its first
+        // eighth, a head's width to the right, an eighth of a third voice stemmed up too
+        let eighth = Q::new(1, 2);
+        let mut events = vec![
+            note(1.0, 20.0, eighth, true),
+            note(1.0, 22.0, Q::int(2), false),
+            note(2.4, 23.0, eighth, true),
+        ];
+        for x in [5.0, 9.0, 13.0, 17.0, 21.0] {
+            events.push(note(x, 20.0, eighth, true));
+        }
+        events.push(note(17.0, 22.0, Q::ONE, false));
+        let read = |evs: &[Ev]| voices_and_one_aside(evs, 1.0, Q::int(3), None);
+        let voices = read(&events).unwrap();
+        assert_eq!(voices.len(), 3);
+        let third: Vec<(Q, bool)> = voices[2].iter().map(|e| (e.dur, e.is_note())).collect();
+        assert_eq!(third, vec![(eighth, true), (Q::new(5, 2), false)]);
+        // one on a beam goes on with others: not such a note
+        let mut beamed = events.clone();
+        beamed[2].beam_polys.insert(1);
+        assert!(read(&beamed).is_none());
+        // nor one that ends where nothing starts
+        let mut odd = events.clone();
+        odd[2].dur = Q::new(3, 4);
+        assert!(read(&odd).is_none());
+        // nor one well clear of the note before it
+        events[2].x = 3.2;
+        assert!(read(&events).is_none());
     }
 
     #[test]

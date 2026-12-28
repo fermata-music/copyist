@@ -3543,6 +3543,18 @@ fn read_system(
             }
         }
     }
+    // two voices, and a third's one note set aside of the one it sounds with
+    for (b, voices) in all_voices.iter_mut().enumerate() {
+        if (first_piece && b == 0) || (last_piece && b + 1 == groups.len()) {
+            continue;
+        }
+        for (i, v) in voices.iter_mut().enumerate().filter(|(_, v)| v.is_err()) {
+            let (len, right) = (len_of(i, b), Some(edges[b + 1]));
+            if let Some(read) = crate::staff::voices_and_one_aside(&per_bar[b][i], sp, len, right) {
+                *v = Ok(read);
+            }
+        }
+    }
     // a bar shorter than its time with no new time signature printed (a 2/4 bar in 4/4): where
     // a staff's bar does not add up, the bar is short if every staff then fills one shorter
     // length, two of them at least, one with notes (a staff of printed rests alone holds them)
