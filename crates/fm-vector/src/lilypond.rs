@@ -23,6 +23,9 @@ pub const DIGIT: u32 = 0x10;
 /// A dot, to be told by its place: a repeat sign's where it is one of a pair beside no note,
 /// else an augmentation dot.
 pub const DOT: u32 = 1;
+/// The stop, comma and hyphen set among its digits (an ending's `1.2.`), as their ASCII codes:
+/// no signs of music, kept with the digits as `Page::numbers`.
+pub const STOPS: [u32; 3] = [0x2E, 0x2C, 0x2D];
 
 /// Whether a font is LilyPond's music font, by its name.
 pub fn is_font(name: &str) -> bool {
@@ -82,6 +85,9 @@ pub fn glyph(name: &str) -> Option<Sym> {
         "clefs.C_change" => 0xE07B,
         "clefs.percussion" | "clefs.percussion_change" => 0xE069,
         "dots.dot" => DOT,
+        "period" => STOPS[0],
+        "comma" => STOPS[1],
+        "hyphen" => STOPS[2],
         "timesig.C44" => 0xE08A,
         "timesig.C22" => 0xE08B,
         "scripts.sforzato" => 0xE4A0,
@@ -196,6 +202,7 @@ mod tests {
         assert_eq!(g("f"), Some(0xE522));
         assert_eq!(g("four"), Some(DIGIT + 4));
         assert_eq!(g("dots.dot"), Some(DOT));
+        assert_eq!(g("period"), Some('.' as u32));
         // a brace is nothing to the reader, nor a notehead of a shape it does not read
         assert_eq!(g("brace184"), None);
         assert_eq!(g("noteheads.s2slash"), None);

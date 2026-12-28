@@ -9,7 +9,7 @@
 //! under a staff are a song's.
 
 use crate::layout::System;
-use crate::page::Page;
+use crate::page::{Letter, Page};
 use crate::words::{words_of, Word};
 
 /// What a system's bars carry: (bar index, `jump` name) and (bar index,
@@ -104,6 +104,60 @@ pub fn ending_numbers(text: &str) -> Option<String> {
     }
 }
 
+/// The endings' numbers a page sets in its music font (`Page::numbers`: LilyPond's `1.`, `1.2.`,
+/// `1.-3.`), as words whose text `ending_numbers` reads. Digits a little apart with no stop
+/// between them are two numbers.
+fn numbers_in_the_music_font(pg: &Page) -> Vec<Word> {
+    let mut ls: Vec<&Letter> = pg.numbers.iter().collect();
+    ls.sort_by(|a, b| a.base.total_cmp(&b.base).then(a.x0.total_cmp(&b.x0)));
+    let mut out: Vec<Word> = Vec::new();
+    for l in ls {
+        match out.last_mut() {
+            Some(w)
+                if (w.base - l.base).abs() < 0.05 * l.size
+                    && (w.size - l.size).abs() < 0.01 * l.size
+                    && (-0.1..0.8).contains(&((l.x0 - w.x1) / l.size)) =>
+            {
+                if l.x0 - w.x1 > 0.25 * l.size {
+                    w.text.push(',');
+                }
+                w.text.push(l.ch);
+                w.x1 = l.x1;
+            }
+            _ => out.push(Word {
+                text: l.ch.to_string(),
+                x0: l.x0,
+                x1: l.x1,
+                base: l.base,
+                size: l.size,
+            }),
+        }
+    }
+    for w in &mut out {
+        w.text = listed(&w.text);
+    }
+    out
+}
+
+/// Numbers with stops, commas and hyphens among them, as a list: `1.2.` as `1,2`, `1.-3.` as
+/// `1,2,3`.
+fn listed(text: &str) -> String {
+    let mut out: Vec<u32> = Vec::new();
+    let mut to = false;
+    for part in text.split_inclusive(['.', ',', '-']) {
+        if let Ok(n) = part.trim_end_matches(['.', ',', '-']).parse::<u32>() {
+            match out.last() {
+                Some(&from) if to && from < n && n < 100 => out.extend(from + 1..=n),
+                _ => out.push(n),
+            }
+            to = false;
+        }
+        to |= part.ends_with('-');
+    }
+    let out: Vec<String> = out.iter().map(u32::to_string).collect();
+    out.join(",")
+}
+
 /// The marks over a system whose bars stand between the given edges (left,
 /// right). `ceiling` is where the system's band begins (the system above's
 /// last staff, or the page's top); `carried`, the ending whose bracket ran on
@@ -133,12 +187,9 @@ pub fn marks(
     // words of a jump end at their bar's closing barline
     let ending_at = |x1: f64| containing((x1 - sp).clamp(first_left, last_right - 0.01));
 
-    let ps: Vec<Word> = phrases(
-        words_of(pg)
-            .into_iter()
-            .filter(|w| above(w.base) && w.x1 > first_left - sp && w.x0 < last_right + 2.0 * sp)
-            .collect(),
-    );
+    let over = |w: &Word| above(w.base) && w.x1 > first_left - sp && w.x0 < last_right + 2.0 * sp;
+    let mut ps: Vec<Word> = phrases(words_of(pg).into_iter().filter(over).collect());
+    ps.extend(numbers_in_the_music_font(pg).into_iter().filter(over));
     let mut to_codas: Vec<&Word> = Vec::new();
     for p in &ps {
         if let Some(name) = jump_named(&p.text) {
@@ -246,5 +297,60 @@ mod tests {
         assert_eq!(ending_numbers("1, 2"), Some("1,2".into()));
         assert_eq!(ending_numbers("2."), Some("2".into()));
         assert_eq!(ending_numbers("Gm"), None);
+    }
+
+    #[test]
+    fn numbers_with_stops_are_a_list() {
+        assert_eq!(listed("1."), "1");
+        assert_eq!(listed("1.2."), "1,2");
+        assert_eq!(listed("1,2"), "1,2");
+        assert_eq!(listed("1.-3."), "1,2,3");
+        assert_eq!(listed("12."), "12");
+        assert_eq!(listed("."), "");
+    }
+
+    #[test]
+    fn an_ending_s_number_in_the_music_font_is_its_bracket_s() {
+        let line = |x0: f64, x1: f64, y: f64| crate::page::HLine { x0, x1, y, w: 0.2 };
+        let set = |ch: char, x0: f64, base: f64| Letter {
+            ch,
+            x0,
+            x1: x0 + 2.5,
+            base,
+            size: 8.0,
+            run: 0,
+        };
+        let staff = crate::page::Staff {
+            lines: [100.0, 105.0, 110.0, 115.0, 120.0],
+            left: 0.0,
+            right: 400.0,
+            breaks: Vec::new(),
+        };
+        let sys = System {
+            page: 0,
+            staves: vec![staff],
+        };
+        let bars = [(0.0, 100.0), (100.0, 200.0), (200.0, 300.0), (300.0, 400.0)];
+        // `1.2.` over the second and third bars, `3.` over the last; a fingering's 4 over the
+        // first, under no bracket
+        let mut pg = Page {
+            hlines: vec![line(101.0, 299.0, 70.0), line(301.0, 380.0, 70.0)],
+            numbers: vec![
+                set('1', 103.0, 78.0),
+                set('.', 105.6, 78.0),
+                set('2', 108.4, 78.0),
+                set('.', 111.0, 78.0),
+                set('3', 303.0, 78.0),
+                set('.', 305.6, 78.0),
+                set('4', 40.0, 92.0),
+            ],
+            ..Page::default()
+        };
+        let want: Vec<(usize, String)> =
+            vec![(1, "1,2".into()), (2, "1,2".into()), (3, "3".into())];
+        assert_eq!(marks(&pg, &sys, &bars, 0.0, None).endings, want);
+        // the same numbers with no brackets over them are no endings
+        pg.hlines.clear();
+        assert!(marks(&pg, &sys, &bars, 0.0, None).endings.is_empty());
     }
 }

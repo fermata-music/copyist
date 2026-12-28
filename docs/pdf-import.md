@@ -60,7 +60,8 @@ natively.
    put on the bar they open; "To Coda", "Fine", "D.S. al Coda", "D.C. al
    Fine" and their kind on the bar whose barline they end at; an ending's
    number ("1.", "1, 2") with the bracket line over it on the bars under
-   that line. The coda sign printed beside "To Coda" is that jump's. On the
+   that line (LilyPond sets the number in its music font, not as text: `1.2.`
+   and `1.-3.` are lists). The coda sign printed beside "To Coda" is that jump's. On the
    easy-piano song (a segno, To Coda, endings 1, 2 and 3, D.S. al Coda, a
    coda with its own endings) the score plays as written: 1-50, 21-50,
    21-49, 51, 21-34, 52-62, 55-61, 63-64.
@@ -240,7 +241,10 @@ land on (the next note has an accidental of its own, or other notes of the
 voice come between), unless it ends by its heads as a tie's does. Over a
 system's end a level curve is a tie's half and a slanting one a slur's; a
 tie the next system does not take up (no note at its place) is taken out of
-the system before. A small note's curve to a note of full size is a grace
+the system before. A slur drawn to a system's end that stops over the last
+note there, with no curve in the next system to go on with it, ends at that
+note. A curve in the gap between two systems is the one's whose heads its
+ends lie nearer. A small note's curve to a note of full size is a grace
 note's slur, however short. One thing the page does not tell: a slur
 between two neighbouring notes of one pitch is drawn as a tie is, and is
 read as one.

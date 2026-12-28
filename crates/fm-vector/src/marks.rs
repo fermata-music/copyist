@@ -1186,8 +1186,7 @@ fn texts(s: &Sys, bars: &mut Bars, words: &[Word], taken: &mut [bool], open: &mu
             "ped.", "ped", "*", "gliss.", "gliss", "8va", "8vb", "15ma", "loco",
         ]
         .contains(&lower.as_str())
-            || lower.starts_with('©')
-            || lower.contains("copyright")
+            || of_the_page_not_the_music(&lower)
         {
             continue;
         }
@@ -1213,9 +1212,37 @@ fn texts(s: &Sys, bars: &mut Bars, words: &[Word], taken: &mut [bool], open: &mu
     placed
 }
 
+/// Whether words (in small letters) are the notice of an edition's rights, as stands at a page's
+/// foot, and not words for a player.
+fn of_the_page_not_the_music(lower: &str) -> bool {
+    lower.starts_with('©')
+        || [
+            "copyright",
+            "creative commons",
+            "public domain",
+            "all rights reserved",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_editions_rights_are_no_words_for_a_player() {
+        for w in [
+            "creative commons attribution 3.0",
+            "© 1998",
+            "public domain",
+        ] {
+            assert!(of_the_page_not_the_music(w), "{w}");
+        }
+        for w in ["dolce", "right hand", "a tempo comune"] {
+            assert!(!of_the_page_not_the_music(w), "{w}");
+        }
+    }
 
     #[test]
     fn a_tuplet_s_number_set_as_text_is_no_fingering() {

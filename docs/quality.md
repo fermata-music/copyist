@@ -428,6 +428,62 @@ that none of the notes took, so 6 staves' bars of its 77 are left unread and sai
 frozen again for `r17` alone: the other 1,190 files and the texts are the same lines; the golden
 before is kept beside it as `before-far-away-2026-12-20`. No kept-back set was scored.
 
+### 28 Dec: LilyPond's endings, their numbers set in its music font (`lilypond-endings`)
+
+LilyPond sets an ending's "1." in its music font, and the reader looked for the number among the
+page's words only: the endings were lost with no notice, and the score played through both. Its
+small digits, and the stops, commas and hyphens among them, are now read as an ending's number
+where they stand by a bracket (`1.2.` and `1.-3.` as lists).
+
+Found on Mutopia 1326 (Bach, BWV 675; LilyPond 2.10; CC BY-SA 3.0): it played 1-20, 3-50 (68
+bars) and now plays 1-20, 3-18, 21-50 (66), as printed; no note of it changed. Mutopia 1577
+(BWV 1046, second movement; no endings) reads as before.
+
+Measured: 0 of 1,193 files differ from main's reader (gen 894, realopen 18, cpdl 161, synth 120),
+and `same.py` says SAME on the golden as it stands. So no score of the open sets has such an
+ending: the fix is held by its unit tests alone until 1326 joins a set. No kept-back set was
+scored. Known and not mended, on the same two: 1326's bar 12 (upper staff) is left unread, and
+bar 13 with it by a tie; 1577's instruments' names are lost, and some of its tempo words are read
+as lyrics.
+### 28 Dec: what else the two Bach samples showed (`bach-samples`)
+
+Four faults, a commit each, on Mutopia 1326 (organ) and 1577 (orchestra), both LilyPond 2.10:
+
+- A third voice's lone note, set a head's width aside of the one it sounds with, left its bar
+  unread, and the next with it by a tie. It is read, after every other way of reading the bar has
+  failed (tried sooner, it took a bar of the work set from a tuplet with no number printed).
+- The parts' names were taken from the last full system; many programs print them at the first
+  only. A name on several lines is read from the top, and a word its kerning parted is joined.
+- The last two staves of a system whose barlines run through it, with no brace drawn, were taken
+  for a piano. Where each has its own name beside it they are two parts.
+- "Adagio e sempre piano." under an oboe counted as four words sung. A tempo's words do not.
+
+1326: all 50 bars read (two were not). 1577: twelve parts named as printed, no piano, no lyrics;
+its notes the same in all 470 of its staves' lines.
+
+Against main's reader, in staves' bars: gen 50,570 to 50,572 right, wrong 103 as before; realopen
+721 to 722, wrong 14 as before; cpdl 12,177 to 12,178, wrong 255 as before; synth unchanged. No
+song has more wrong. Most of the files that differ do so in their parts' names alone. In c39, c45
+and 0250 a choir's two low voices were a piano and are voices now; in c39, which has bars at 76,
+242 and 248 that do not add up in its time as read, some staves half read with blank time are
+now left unread. The golden is to be frozen again at the merge. No kept-back set was scored.
+
+Not mended: a name printed for each of two joined staves and no more ("T." and "B.", a voice and
+a guitar) is still a piano's, its name the two together (0132, 0194, c16, c42).
+
+Three more, a commit each, found by setting the two readings beside their pages:
+
+- A tie over the next system's top staff was a slur between two notes of this one's last staff
+  (1326, bars 2 and 12). A curve in the gap is the system's whose heads its ends lie nearer.
+- A slur drawn to a system's end was taken to run on, and was left out where nothing in the next
+  system went on with it (1577, bar 31, three of them). Where it stops over the staff's last note
+  it ends there.
+- "Creative Commons Attribution 3.0" at a page's foot was the last staff's words (1577, bar 7).
+
+Against the reader before them, no staff's bar moves in any open set. Of the slurs' starts and
+ends, the ones not in the key: gen 388 to 343, realopen 51 to 18, cpdl 143 to 130; the right ones
+as before (36,340, 307, 1,679). Two of gen's (0236, bar 68) go from "wrong staff" to missing: the
+slur read there was the system above's, and the piano's own had not been read.
 ## Where it stands (round 9: pedals, slurs and ties; 1 Dec)
 
 | | working | kept back | fresh | fresh2 | real |

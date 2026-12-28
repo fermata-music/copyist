@@ -92,10 +92,10 @@ fn words_under(pg: &Page, st: &Staff, below: Option<&Staff>) -> usize {
         .count()
 }
 
-/// Whether a word is one of the terms printed for how to play ("dol.", "cresc.", "pizz."): an
+/// Whether a word is one of the terms printed for how to play ("dol.", "cresc.", "Adagio"): an
 /// instrument's staff has them under it too, so they do not make it a voice's.
 fn playing_term(word: &str) -> bool {
-    const TERMS: [&str; 40] = [
+    const TERMS: [&str; 69] = [
         "dol",
         "dolce",
         "cresc",
@@ -136,6 +136,36 @@ fn playing_term(word: &str) -> bool {
         "rubato",
         "loco",
         "gliss",
+        // a tempo's words and those it is made up with ("Adagio e sempre piano.")
+        "adagio",
+        "andante",
+        "allegro",
+        "allegretto",
+        "largo",
+        "larghetto",
+        "lento",
+        "presto",
+        "vivace",
+        "moderato",
+        "grave",
+        "mosso",
+        "tempo",
+        "piano",
+        "forte",
+        "sempre",
+        "molto",
+        "poco",
+        "più",
+        "piu",
+        "meno",
+        "assai",
+        "troppo",
+        "non",
+        "e",
+        "ma",
+        "con",
+        "tutti",
+        "solo",
     ];
     let w: String = word
         .trim_matches(|c: char| !c.is_alphabetic())
@@ -151,7 +181,12 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
     };
     let n = full.staves.len();
     let pg = &pages[full.page];
-    let shapes = shapes_of(pg, &full.staves);
+    // two staves each named for itself are no piano's
+    let apart = systems
+        .iter()
+        .filter(|s| s.staves.len() == n)
+        .any(|s| named_apart(&pages[s.page], &s.staves));
+    let shapes = shapes_of(pg, &full.staves, !apart);
     // words under a staff anywhere in the score make it a voice
     let mut sung = vec![0usize; n];
     for s in systems.iter().filter(|s| s.staves.len() == n) {
@@ -160,6 +195,12 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
         }
     }
     let names = printed_names(pg, &full.staves, &shapes);
+    // (a program may print the names at the first system only)
+    let first_names: Vec<Vec<Option<String>>> = systems
+        .iter()
+        .filter(|s| s.staves.len() == n)
+        .map(|s| printed_names(&pages[s.page], &s.staves, &shapes))
+        .collect();
     let (mut voices, mut pianos, mut others) = (0, 0, 0);
     let mut out = Vec::new();
     for (k, g) in shapes.iter().enumerate() {
@@ -178,7 +219,8 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
         } else {
             format!("{base}{count}")
         };
-        let name = names[k].clone().unwrap_or_else(|| {
+        let first = || first_names.iter().find_map(|names| names[k].clone());
+        let name = names[k].clone().or_else(first).unwrap_or_else(|| {
             match kind {
                 Kind::Voice => "Voice",
                 Kind::Piano => "Piano",
@@ -197,8 +239,9 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
 }
 
 /// A system's staves in groups, each a part's: staves the bars' barlines join are one piano's
-/// (two at a time), a staff alone a part of its own.
-fn shapes_of(pg: &Page, staves: &[Staff]) -> Vec<Vec<usize>> {
+/// (two at a time), a staff alone a part of its own. `piano`: whether the last two of more than
+/// two staves joined, with no brace drawn, are a piano's.
+fn shapes_of(pg: &Page, staves: &[Staff], piano: bool) -> Vec<Vec<usize>> {
     let sp = staves[0].sp();
     let left = staves.iter().map(|s| s.left).fold(f64::MAX, f64::min);
     // groups of staves the barlines join
@@ -217,6 +260,8 @@ fn shapes_of(pg: &Page, staves: &[Staff]) -> Vec<Vec<usize>> {
     for g in groups {
         if let Some(pairs) = &braced {
             shapes.extend(crate::choir::split(&g, pairs));
+        } else if g.len() > 2 && !piano {
+            shapes.extend(g.iter().map(|&i| vec![i]));
         } else if g.len() > 2 {
             for &i in &g[..g.len() - 2] {
                 shapes.push(vec![i]);
@@ -227,6 +272,21 @@ fn shapes_of(pg: &Page, staves: &[Staff]) -> Vec<Vec<usize>> {
         }
     }
     shapes
+}
+
+/// Whether each of a system's last two staves has a name printed beside its own lines (an
+/// orchestra's cello and bass): a piano's one name stands between its two.
+fn named_apart(pg: &Page, staves: &[Staff]) -> bool {
+    let words = words_of(pg);
+    let named = |st: &Staff| {
+        words.iter().any(|w| {
+            w.x1 < st.left - 0.5 * st.sp()
+                && st.top() < w.base
+                && w.base < st.bottom() + 0.5 * st.sp()
+                && w.text.chars().filter(|c| c.is_alphabetic()).count() > 2
+        })
+    };
+    staves.len() > 2 && staves[staves.len() - 2..].iter().all(named)
 }
 
 /// Whether two printed names of a part are one name: the same letters, or one written short
@@ -265,7 +325,7 @@ pub(crate) fn parts_shown(
     parts: &[Part],
     named: bool,
 ) -> Vec<Vec<usize>> {
-    let shapes = shapes_of(pg, staves);
+    let shapes = shapes_of(pg, staves, parts.iter().any(|p| p.kind == Kind::Piano));
     let names = printed_names(pg, staves, &shapes);
     let size = |p: &Part| if p.kind == Kind::Piano { 2 } else { 1 };
     let fit = |k: usize, j: usize| -> Option<i32> {
@@ -345,6 +405,32 @@ pub fn systems_parts(
         .collect()
 }
 
+/// A printed name's words as its text: line by line (a long name is set on several, drawn in any
+/// order), the pieces of a word its kerning parted ("S" and "oprano") put together again.
+fn name_of(mut words: Vec<Word>, tol: f64) -> String {
+    words.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let mut lines: Vec<Vec<Word>> = Vec::new();
+    for w in words {
+        match lines.last_mut() {
+            Some(l) if w.base - l[0].base < tol => l.push(w),
+            _ => lines.push(vec![w]),
+        }
+    }
+    let mut out = String::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        let mut end = f64::MIN;
+        for w in line {
+            if !out.is_empty() && w.x0 - end > 0.12 * w.size {
+                out.push(' ');
+            }
+            out.push_str(&w.text);
+            end = w.x1;
+        }
+    }
+    out
+}
+
 /// A part's name as printed left of its staves, if it is.
 fn printed_names(pg: &Page, staves: &[Staff], shapes: &[Vec<usize>]) -> Vec<Option<String>> {
     let words = words_of(pg);
@@ -353,16 +439,16 @@ fn printed_names(pg: &Page, staves: &[Staff], shapes: &[Vec<usize>]) -> Vec<Opti
         .map(|g| {
             let (a, b) = (&staves[g[0]], &staves[*g.last().unwrap()]);
             let sp = a.sp();
-            let mine: Vec<&Word> = words
+            let mine: Vec<Word> = words
                 .iter()
                 .filter(|w| {
                     w.x1 < a.left - 0.5 * sp
                         && a.top() - sp <= w.base
                         && w.base <= b.bottom() + 2.0 * sp
                 })
+                .cloned()
                 .collect();
-            let text: Vec<&str> = mine.iter().map(|w| w.text.as_str()).collect();
-            let t = text.join(" ");
+            let t = name_of(mine, 0.5 * sp);
             (!t.is_empty() && t.chars().any(char::is_alphabetic) && !t.contains('"')).then_some(t)
         })
         .collect()
@@ -515,7 +601,111 @@ mod tests {
         // "dim." twice in each (how to play, under an instrument's staff): no voice
         let terms = parts(&[page(2, 'd'), page(2, 'd')], &[sys(0), sys(1)]);
         assert_eq!(terms[0].kind, Kind::Other);
+        // "Adagio e sempre piano." once under it: a tempo, no words sung
+        let mut tempo = page(0, 'a');
+        for (k, word) in ["Adagio", "e", "sempre", "piano."].iter().enumerate() {
+            tempo
+                .letters
+                .extend(printed(word, 25.0 + 12.0 * k as f64, 17.0));
+        }
+        assert_eq!(words_under(&tempo, &staff(10.0), None), 0);
         assert!(playing_term("cresc.") && playing_term("Dol.") && !playing_term("home."));
+    }
+
+    /// `text` printed from `x` on, a letter to each unit.
+    fn printed(text: &str, x: f64, base: f64) -> Vec<Letter> {
+        text.chars()
+            .enumerate()
+            .map(|(k, ch)| Letter {
+                ch,
+                x0: x + k as f64,
+                x1: x + k as f64 + 1.0,
+                base,
+                size: 2.0,
+                run: base as usize,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn names_printed_at_the_first_system_only_are_the_parts() {
+        let page = |letters: Vec<Letter>| Page {
+            width: 120.0,
+            letters,
+            ..Page::default()
+        };
+        let sys = |page: usize| System {
+            page,
+            staves: vec![staff(10.0), staff(30.0)],
+        };
+        // the second's on two lines, the lower drawn first
+        let mut first = printed("Oboe", 5.0, 12.0);
+        first.extend(printed("piccolo", 5.0, 33.5));
+        first.extend(printed("Violino", 5.0, 31.0));
+        let got = parts(&[page(first), page(Vec::new())], &[sys(0), sys(1)]);
+        let names: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Oboe", "Violino piccolo"]);
+        // a word its kerning parted, and two words
+        let word = |text: &str, x0: f64, x1: f64| Word {
+            text: text.into(),
+            x0,
+            x1,
+            base: 12.0,
+            size: 10.0,
+        };
+        let pieces = vec![
+            word("S", 0.0, 6.0),
+            word("oprano", 6.5, 35.0),
+            word("I", 38.0, 41.0),
+        ];
+        assert_eq!(name_of(pieces, 1.0), "Soprano I");
+        // (the later systems print none, and are not to be known by one)
+        assert!(got.iter().all(|p| p.printed.is_none()));
+    }
+
+    #[test]
+    fn joined_staves_each_named_for_itself_are_no_piano() {
+        // three staves the barlines run through, no brace; the names beside the last two
+        let page = |names: &[(&str, f64)]| Page {
+            width: 120.0,
+            vlines: [20.0, 60.0, 100.0]
+                .map(|x| VLine {
+                    x,
+                    y0: 10.0,
+                    y1: 34.0,
+                    w: 0.2,
+                })
+                .to_vec(),
+            letters: names
+                .iter()
+                .flat_map(|(t, base)| printed(t, 5.0, *base))
+                .collect(),
+            ..Page::default()
+        };
+        let sys = |page: usize| System {
+            page,
+            staves: vec![staff(10.0), staff(20.0), staff(30.0)],
+        };
+        let kinds = |pages: &[Page]| -> Vec<Kind> {
+            let systems: Vec<System> = (0..pages.len()).map(sys).collect();
+            parts(pages, &systems).into_iter().map(|p| p.kind).collect()
+        };
+        // named at the first system only: three parts
+        let apart = page(&[("Cello", 22.5), ("Bass", 32.5)]);
+        assert_eq!(kinds(&[apart.clone(), page(&[])]), vec![Kind::Other; 3]);
+        // one name between the two, or none: a piano under a part of its own
+        for names in [&[("Piano", 27.5)][..], &[]] {
+            assert_eq!(kinds(&[page(names)]), [Kind::Other, Kind::Piano]);
+        }
+        // a short system of the score with no piano shows none
+        let three = [
+            part("I", Kind::Other, None),
+            part("I2", Kind::Other, None),
+            part("I3", Kind::Other, None),
+            part("I4", Kind::Other, None),
+        ];
+        let shown = parts_shown(&apart, &sys(0).staves, &three, true);
+        assert!(shown.iter().all(|c| c.len() == 3));
     }
 
     #[test]

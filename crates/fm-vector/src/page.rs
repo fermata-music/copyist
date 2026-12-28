@@ -139,6 +139,9 @@ pub struct Page {
     pub width: f64,
     pub glyphs: Vec<Glyph>,
     pub letters: Vec<Letter>,
+    /// The small digits of LilyPond's music font and the stops set among them, as letters: an
+    /// ending's number is set in it. (The digits are among `glyphs` too, as fingering's.)
+    pub numbers: Vec<Letter>,
     pub hlines: Vec<HLine>,
     pub vlines: Vec<VLine>,
     /// Filled shapes of straight edges only (beams), as their outline's points.
@@ -644,6 +647,7 @@ struct Collect {
     eights: Vec<Letter>,
     glyphs: Vec<Glyph>,
     letters: Vec<Letter>,
+    numbers: Vec<Letter>,
     hlines: Vec<HLine>,
     vlines: Vec<VLine>,
     /// Upright lines drawn as thin filled rectangles (`upright_fill`).
@@ -1007,10 +1011,25 @@ impl Collect {
                     y: g.y,
                     size: g.size,
                 };
+                let number = |ch: char| Letter {
+                    ch,
+                    x0: g.x0,
+                    x1: g.x1_ink,
+                    base: g.y,
+                    size: g.size,
+                    run: g.run,
+                };
                 match sym.code {
                     lilypond::DOT => dots.push(glyph),
+                    c if lilypond::STOPS.contains(&c) => {
+                        self.numbers.extend(char::from_u32(c).map(number));
+                    }
                     c if (lilypond::DIGIT..lilypond::DIGIT + 10).contains(&c) => {
-                        let (code, rise) = lilypond::digit(c - lilypond::DIGIT, g.size, lily_heads);
+                        let d = c - lilypond::DIGIT;
+                        let (code, rise) = lilypond::digit(d, g.size, lily_heads);
+                        if rise == 0.0 {
+                            self.numbers.extend(char::from_digit(d, 10).map(number));
+                        }
                         self.glyphs.push(Glyph {
                             code,
                             y: g.y - rise * g.size,
@@ -1397,6 +1416,7 @@ impl Collect {
             width,
             glyphs: self.glyphs,
             letters: self.letters,
+            numbers: self.numbers,
             hlines,
             vlines,
             polys: self.polys,
