@@ -92,10 +92,10 @@ fn words_under(pg: &Page, st: &Staff, below: Option<&Staff>) -> usize {
         .count()
 }
 
-/// Whether a word is one of the terms printed for how to play ("dol.", "cresc.", "pizz."): an
+/// Whether a word is one of the terms printed for how to play ("dol.", "cresc.", "Adagio"): an
 /// instrument's staff has them under it too, so they do not make it a voice's.
 fn playing_term(word: &str) -> bool {
-    const TERMS: [&str; 40] = [
+    const TERMS: [&str; 69] = [
         "dol",
         "dolce",
         "cresc",
@@ -136,6 +136,36 @@ fn playing_term(word: &str) -> bool {
         "rubato",
         "loco",
         "gliss",
+        // a tempo's words and those it is made up with ("Adagio e sempre piano.")
+        "adagio",
+        "andante",
+        "allegro",
+        "allegretto",
+        "largo",
+        "larghetto",
+        "lento",
+        "presto",
+        "vivace",
+        "moderato",
+        "grave",
+        "mosso",
+        "tempo",
+        "piano",
+        "forte",
+        "sempre",
+        "molto",
+        "poco",
+        "più",
+        "piu",
+        "meno",
+        "assai",
+        "troppo",
+        "non",
+        "e",
+        "ma",
+        "con",
+        "tutti",
+        "solo",
     ];
     let w: String = word
         .trim_matches(|c: char| !c.is_alphabetic())
@@ -571,6 +601,14 @@ mod tests {
         // "dim." twice in each (how to play, under an instrument's staff): no voice
         let terms = parts(&[page(2, 'd'), page(2, 'd')], &[sys(0), sys(1)]);
         assert_eq!(terms[0].kind, Kind::Other);
+        // "Adagio e sempre piano." once under it: a tempo, no words sung
+        let mut tempo = page(0, 'a');
+        for (k, word) in ["Adagio", "e", "sempre", "piano."].iter().enumerate() {
+            tempo
+                .letters
+                .extend(printed(word, 25.0 + 12.0 * k as f64, 17.0));
+        }
+        assert_eq!(words_under(&tempo, &staff(10.0), None), 0);
         assert!(playing_term("cresc.") && playing_term("Dol.") && !playing_term("home."));
     }
 
