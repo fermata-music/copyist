@@ -160,6 +160,12 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
         }
     }
     let names = printed_names(pg, &full.staves, &shapes);
+    // (a program may print the names at the first system only)
+    let first_names: Vec<Vec<Option<String>>> = systems
+        .iter()
+        .filter(|s| s.staves.len() == n)
+        .map(|s| printed_names(&pages[s.page], &s.staves, &shapes))
+        .collect();
     let (mut voices, mut pianos, mut others) = (0, 0, 0);
     let mut out = Vec::new();
     for (k, g) in shapes.iter().enumerate() {
@@ -178,7 +184,8 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
         } else {
             format!("{base}{count}")
         };
-        let name = names[k].clone().unwrap_or_else(|| {
+        let first = || first_names.iter().find_map(|names| names[k].clone());
+        let name = names[k].clone().or_else(first).unwrap_or_else(|| {
             match kind {
                 Kind::Voice => "Voice",
                 Kind::Piano => "Piano",
@@ -345,6 +352,32 @@ pub fn systems_parts(
         .collect()
 }
 
+/// A printed name's words as its text: line by line (a long name is set on several, drawn in any
+/// order), the pieces of a word its kerning parted ("S" and "oprano") put together again.
+fn name_of(mut words: Vec<Word>, tol: f64) -> String {
+    words.sort_by(|a, b| a.base.total_cmp(&b.base));
+    let mut lines: Vec<Vec<Word>> = Vec::new();
+    for w in words {
+        match lines.last_mut() {
+            Some(l) if w.base - l[0].base < tol => l.push(w),
+            _ => lines.push(vec![w]),
+        }
+    }
+    let mut out = String::new();
+    for mut line in lines {
+        line.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+        let mut end = f64::MIN;
+        for w in line {
+            if !out.is_empty() && w.x0 - end > 0.12 * w.size {
+                out.push(' ');
+            }
+            out.push_str(&w.text);
+            end = w.x1;
+        }
+    }
+    out
+}
+
 /// A part's name as printed left of its staves, if it is.
 fn printed_names(pg: &Page, staves: &[Staff], shapes: &[Vec<usize>]) -> Vec<Option<String>> {
     let words = words_of(pg);
@@ -353,16 +386,16 @@ fn printed_names(pg: &Page, staves: &[Staff], shapes: &[Vec<usize>]) -> Vec<Opti
         .map(|g| {
             let (a, b) = (&staves[g[0]], &staves[*g.last().unwrap()]);
             let sp = a.sp();
-            let mine: Vec<&Word> = words
+            let mine: Vec<Word> = words
                 .iter()
                 .filter(|w| {
                     w.x1 < a.left - 0.5 * sp
                         && a.top() - sp <= w.base
                         && w.base <= b.bottom() + 2.0 * sp
                 })
+                .cloned()
                 .collect();
-            let text: Vec<&str> = mine.iter().map(|w| w.text.as_str()).collect();
-            let t = text.join(" ");
+            let t = name_of(mine, 0.5 * sp);
             (!t.is_empty() && t.chars().any(char::is_alphabetic) && !t.contains('"')).then_some(t)
         })
         .collect()
@@ -516,6 +549,57 @@ mod tests {
         let terms = parts(&[page(2, 'd'), page(2, 'd')], &[sys(0), sys(1)]);
         assert_eq!(terms[0].kind, Kind::Other);
         assert!(playing_term("cresc.") && playing_term("Dol.") && !playing_term("home."));
+    }
+
+    /// `text` printed from `x` on, a letter to each unit.
+    fn printed(text: &str, x: f64, base: f64) -> Vec<Letter> {
+        text.chars()
+            .enumerate()
+            .map(|(k, ch)| Letter {
+                ch,
+                x0: x + k as f64,
+                x1: x + k as f64 + 1.0,
+                base,
+                size: 2.0,
+                run: base as usize,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn names_printed_at_the_first_system_only_are_the_parts() {
+        let page = |letters: Vec<Letter>| Page {
+            width: 120.0,
+            letters,
+            ..Page::default()
+        };
+        let sys = |page: usize| System {
+            page,
+            staves: vec![staff(10.0), staff(30.0)],
+        };
+        // the second's on two lines, the lower drawn first
+        let mut first = printed("Oboe", 5.0, 12.0);
+        first.extend(printed("piccolo", 5.0, 33.5));
+        first.extend(printed("Violino", 5.0, 31.0));
+        let got = parts(&[page(first), page(Vec::new())], &[sys(0), sys(1)]);
+        let names: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Oboe", "Violino piccolo"]);
+        // a word its kerning parted, and two words
+        let word = |text: &str, x0: f64, x1: f64| Word {
+            text: text.into(),
+            x0,
+            x1,
+            base: 12.0,
+            size: 10.0,
+        };
+        let pieces = vec![
+            word("S", 0.0, 6.0),
+            word("oprano", 6.5, 35.0),
+            word("I", 38.0, 41.0),
+        ];
+        assert_eq!(name_of(pieces, 1.0), "Soprano I");
+        // (the later systems print none, and are not to be known by one)
+        assert!(got.iter().all(|p| p.printed.is_none()));
     }
 
     #[test]
