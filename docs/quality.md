@@ -758,16 +758,38 @@ Main's reader to this one, on the sets that may be looked into (staves' bars):
 | set | right | wrong | unread |
 | --- | --- | --- | --- |
 | gen | 50,572, the same | 103, the same | 485, the same |
-| cpdl | 12,178 to 12,244 | 255 to 259 | 1,582 to 1,512 |
+| cpdl, its keys mended | 12,225 to 12,301 | 208 to 202 | 1,582 to 1,512 |
+| ficta (new) | 1,063 to 1,796 | 733 to 0 | 4, the same |
 | realopen | 722, the same | 14, the same | 5, the same |
 | synth | 1,290, the same | 0 | 0 |
 
-The four more wrong: two in c17, in bars left unread before; two in c09's bar 150, where the page
-prints a triplet and the key has rounded lengths. Marks on gen: dynamics right 4,639 to 4,892,
+Marks on gen: dynamics right 4,639 to 4,892,
 tuplets 4,913 to 5,357, words 2,143 to 2,380, hairpins extra 353 to 152, articulations
 11,348 to 11,804 (extra 181 to 5). Lyrics lost 3 of 51,227.
 
-Two sets were added to the private corpus: `treble` (24 scores made by `tools/corpus/treble.py`: all
+**Signs printed over their notes** (an editor's musica ficta). Two faults: the natural of Sibelius's text
+font was not known (c15, c17); and the sign was carried to the bar's later notes, as one beside a note is.
+It is the one note's (`Ev::over`): c15 prints it again over each note it alters. The real scores hid
+that fault, their repeated notes each having a sign. A sign by the staff over a low note is now its too. The open set
+`ficta` was made for it (`tools/corpus/ficta.py`: 60 scores drawn by MuseScore, 927 such signs, and 248 over
+or under notes they do not alter, a trill's, a chord symbol's, a figured bass's: none of those is taken).
+What it does not show: how Finale, LilyPond and Dorico set such signs; the real ones are Sibelius's, and one
+MuseScore's.
+
+**Seven cpdl keys were wrong and are mended** (`tools/corpus/mend_keys.py`; the corpus's `sets/cpdl/KEYS.md`
+names each bar, and the keys as fetched are kept). Sibelius's export leaves the dot or the triplet off all but a chord's first
+note (c07, c08, c09, c11, c12, c20), c09's triplets were rounded, and c17 had an incipit for a first
+bar. 50 bars counted wrong were the key's. What is mended is where a key contradicts itself or the page,
+never where a reading does.
+
+Known and not mended: in c11's first system, where each staff has an incipit of the old clef before it, the
+staves are paired wrongly (bars 1 to 5).
+
+An upbeat the page counts as bar 1 (its later systems' numbers say so) is numbered 1, not 0: 17 scores (15 in
+gen, c07, c51), each now as its key. Against main, no bar that was right is wrong; the bars a list of wrong ones
+newly names are these scores', one number on.
+
+Three sets were added to the private corpus: `ficta`, `treble` (24 scores made by `tools/corpus/treble.py`: all
 5,964 staves' bars right) and `choral` (16 real scores, no keys). Of the 16, 9 read whole; the
 others leave 3 to 170 bars, most of them short systems whose voices nothing on the page tells.
 Not scored on the kept-back sets: `held.py` scores a commit, and this was not one yet.

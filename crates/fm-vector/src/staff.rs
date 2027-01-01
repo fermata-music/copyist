@@ -80,6 +80,9 @@ pub struct Ev {
     pub places: Vec<i32>,
     /// Printed accidentals by place: (alteration, in parentheses).
     pub accs: BTreeMap<i32, (i32, bool)>,
+    /// The places whose accidental is printed over the note, above the staff (musica ficta): that
+    /// one note's, and no later one's in the bar (`lasting`).
+    pub over: BTreeSet<i32>,
     /// A grace note: `Some(slashed)`. It takes no time in its bar.
     pub grace: Option<bool>,
     /// A grace note after its note (a trill's closing notes), not before the next.
@@ -113,6 +116,14 @@ pub struct Ev {
 }
 
 impl Ev {
+    /// Its accidentals that hold at their places to the bar's end: (place, alteration). Not one
+    /// printed over it.
+    pub(crate) fn lasting(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        (self.accs.iter())
+            .filter(|(p, _)| !self.over.contains(p))
+            .map(|(&p, &(a, _))| (p, a))
+    }
+
     pub(crate) fn new(heads: Vec<Glyph>, stem: Option<VLine>, up: Option<bool>) -> Ev {
         let x = heads.iter().map(|h| h.x0).fold(f64::MAX, f64::min);
         Ev {
@@ -137,6 +148,7 @@ impl Ev {
             place_of: Vec::new(),
             places: Vec::new(),
             accs: BTreeMap::new(),
+            over: BTreeSet::new(),
             grace: None,
             grace_after: false,
             tuplets: Vec::new(),
@@ -1296,7 +1308,8 @@ pub fn read_staff_bar(
 /// ornament or articulation (a trill's). An edition sets these signs small as often as not
 /// (Sibelius's, in its text font): a small one is a note's where no ornament or articulation
 /// stands anywhere about it, nor a grace note: an ornament's own sign is small too, set beside or
-/// under it, and so is a grace note's.
+/// under it, and so is a grace note's. It is the one note's (`Ev::over`): an edition prints it
+/// again over each later note of the bar it alters.
 fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bottom: f64, sp: f64) {
     let top = bottom - 4.0 * sp;
     let marks: Vec<&Glyph> = inside
@@ -1316,7 +1329,9 @@ fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bott
             }
             for (hi, h) in c.heads.iter().enumerate() {
                 let off = h.y - g.y;
-                if ((h.x0 + h.x1) / 2.0 - mid).abs() < 0.6 * sp && sp <= off && off < 6.0 * sp {
+                // (over a low note it stands by the staff, however far down the head is)
+                let near = off < 6.0 * sp || top - g.y < 3.5 * sp;
+                if ((h.x0 + h.x1) / 2.0 - mid).abs() < 0.6 * sp && sp <= off && near {
                     under.push((off, ci, hi));
                 }
             }
@@ -1342,14 +1357,22 @@ fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bott
         if between || (g.size < 0.85 * h.size && about) {
             return true;
         }
-        let c = &mut out[ci];
+        let c = &out[ci];
         let outer = c.heads.iter().all(|h| h.y >= c.heads[hi].y);
         let place = c.place_of[hi];
         if !outer || c.accs.contains_key(&place) {
             return true;
         }
-        c.accs
-            .insert(place, (smufl::accidental(g.code).unwrap(), false));
+        let sign = (smufl::accidental(g.code).unwrap(), false);
+        // (and of every voice that has that head)
+        let (x, y) = (c.heads[hi].x0, c.heads[hi].y);
+        for c in out.iter_mut().filter(|c| c.is_note() && c.grace.is_none()) {
+            let same = |h: &Glyph| (h.x0 - x).abs() < 0.1 * sp && (h.y - y).abs() < 0.1 * sp;
+            if c.heads.iter().any(same) && !c.accs.contains_key(&place) {
+                c.accs.insert(place, sign);
+                c.over.insert(place);
+            }
+        }
         false
     });
 }
@@ -3771,8 +3794,18 @@ mod tests {
         ];
         editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
         assert_eq!(out[0].accs.get(&8), Some(&(1, false)));
+        assert!(out[0].over.contains(&8) && out[0].lasting().next().is_none());
         assert!(out[1].accs.is_empty());
         assert_eq!(accs.len(), 2);
+        // over a low note, below the staff: its, where the sign is by the staff, not up at a
+        // distance from both
+        for (y, its) in [(-2.0, true), (-4.5, false)] {
+            let mut out = vec![note(10.0, 5.0, Q::ONE, true)];
+            out[0].place_of = vec![-2];
+            let mut accs = vec![sign(0xE262, 10.2, y)];
+            editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+            assert_eq!(out[0].over.contains(&-2), its);
+        }
         // a sign inside the staff is left as it was (a sign before a note, or none of its)
         let mut out = vec![note(10.0, 2.0, Q::ONE, true)];
         out[0].place_of = vec![4];

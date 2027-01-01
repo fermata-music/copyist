@@ -4630,7 +4630,7 @@ fn printed_on_each_staff(
                         names.iter().take(voices.len()).position(|m| *m == name)
                     })
                     .unwrap_or(i);
-                on[drawn].extend(e.accs.iter().map(|(&p, &(a, _))| (t, p, a)));
+                on[drawn].extend(e.lasting().map(|(p, a)| (t, p, a)));
                 t += e.takes();
             }
         }

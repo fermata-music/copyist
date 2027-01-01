@@ -631,10 +631,12 @@ pub fn marks_glyph(byte: u8, tall: bool) -> Option<Sym> {
         0x68 if tall => sym(0xE1D3),
         0x71 if tall => sym(0xE1D5),
         0x65 if tall => sym(0xE1D7),
-        // the flat and the sharp an edition sets over a note (musica ficta): they stand on
-        // their origin as letters do, where SMuFL's have theirs at the flat's bowl and the
-        // sharp's middle
+        // the flat, the natural and the sharp an edition sets over a note (musica ficta): they
+        // stand on their origin as letters do, where SMuFL's have theirs at the flat's bowl and
+        // the others' middle
         0x62 => risen(0xE260, 0.2),
+        // (the natural: one character, A4 as a Mac has it and A7 as Windows has it)
+        0xA4 | 0xA7 => risen(0xE261, 0.36),
         0x23 => risen(0xE262, 0.37),
         _ => None,
     }
@@ -821,8 +823,10 @@ mod tests {
             main_glyph(Family::Maestro, 0x46, true).unwrap().code,
             0xE52D
         );
-        // Opus Text's flat and sharp, as set over a note
+        // Opus Text's flat, natural and sharp, as set over a note
         assert_eq!(marks_glyph(0x62, false).unwrap().code, 0xE260);
+        assert_eq!(marks_glyph(0xA7, false).unwrap().code, 0xE261);
+        assert_eq!(marks_glyph(0xA4, false).unwrap().code, 0xE261);
         assert_eq!(marks_glyph(0x23, false).unwrap().code, 0xE262);
         // a small f is Opus Special's grace notehead, a tall one Opus Text's forte
         assert_eq!(special_glyph(0x66, false).unwrap().scale, 0.6);

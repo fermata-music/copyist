@@ -135,16 +135,15 @@ pub(crate) fn marks_of(
     let mut force: BTreeMap<i32, i32> = BTreeMap::new();
     let mut out = Vec::new();
     for e in evs {
-        for (&p, &(a, _)) in &e.accs {
-            force.insert(p, a);
-        }
+        force.extend(e.lasting());
         let length = match e.grace {
             Some(_) => "grace".to_string(),
             None => crate::write::dur_token(e.dur).unwrap_or_default(),
         };
         for (h, &p) in e.heads.iter().zip(&e.place_of) {
-            let alt =
-                (force.get(&p).copied()).unwrap_or_else(|| crate::write::key_alter(fifths, p));
+            let alt = (e.accs.get(&p).map(|a| a.0))
+                .or_else(|| force.get(&p).copied())
+                .unwrap_or_else(|| crate::write::key_alter(fifths, p));
             out.push(NoteMark {
                 bar: bar.to_string(),
                 staff: staff.to_string(),
