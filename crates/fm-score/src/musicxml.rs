@@ -1609,17 +1609,21 @@ pub(crate) fn harmony_xml(sym: &str, staff: Option<u8>) -> Result<String> {
 }
 
 /// A note's `<time-modification>`: its tuplets' ratios multiplied, and an alternating
-/// tremolo's halving.
+/// tremolo's halving, in lowest terms; one tuplet's own ratio as it is (12 in the time of 8 is
+/// printed under a 12, and 3 in the time of 2 is another tuplet).
 pub(crate) fn time_modification(ev: &NoteEv) -> String {
     let (mut a, mut n) = ev
         .tuplets
         .iter()
         .fold((1u32, 1u32), |(a, n), t| (a * t.0, n * t.1));
-    if matches!(ev.tremolo, Some((_, "start" | "stop"))) {
+    let halved = matches!(ev.tremolo, Some((_, "start" | "stop")));
+    if halved {
         a *= 2;
     }
-    let g = gcd(a as i64, n as i64).max(1) as u32;
-    (a, n) = (a / g, n / g);
+    if halved || ev.tuplets.len() != 1 {
+        let g = gcd(a as i64, n as i64).max(1) as u32;
+        (a, n) = (a / g, n / g);
+    }
     if (a, n) == (1, 1) && ev.tuplets.is_empty() {
         return String::new();
     }

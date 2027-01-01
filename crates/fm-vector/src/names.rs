@@ -156,6 +156,43 @@ pub fn glyph_names(pdf: &Pdf, wanted: fn(&str) -> bool) -> HashMap<u128, Named> 
     out
 }
 
+/// The font each glyph of the PDF's Type 1 fonts is of, by the interpreter's key for the glyph,
+/// for the fonts whose name `wanted` says yes to. A Type 1 font comes to the reader with no name
+/// and no key, so that a music font and its companions set at one size could not be told apart
+/// (Sibelius's Opus, Opus Special and Opus Text, as a Mac prints them).
+pub fn type1_fonts(pdf: &Pdf, wanted: fn(&str) -> bool) -> HashMap<u128, String> {
+    let mut out = HashMap::new();
+    let no_font: FontResolverFn = Arc::new(|_| None);
+    let no_cmap: CMapResolverFn = Arc::new(|_| None);
+    let cache = FontCache::new();
+    for dict in font_dicts(pdf) {
+        let type1 = dict
+            .get::<Name<'_>>("Subtype")
+            .is_some_and(|s| matches!(s.as_str(), "Type1" | "MMType1"));
+        let Some(base) = dict.get::<Name<'_>>("BaseFont") else {
+            continue;
+        };
+        let name = untagged(base.as_str()).to_string();
+        if !type1 || !wanted(&name) {
+            continue;
+        }
+        let Some(font) = cache.font(&dict, &no_font, &no_cmap) else {
+            continue;
+        };
+        for code in 0..=255u32 {
+            let gid = font.map_code(code);
+            if gid == GlyphId::NOTDEF {
+                continue;
+            }
+            if let FontGlyph::Outline(og) = font.glyph(gid, code) {
+                out.entry(og.identifier().cache_key())
+                    .or_insert_with(|| name.clone());
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

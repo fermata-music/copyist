@@ -45,6 +45,65 @@ fn takes(e: &Ev, place: i32) -> bool {
         && e.accs.get(&place).is_none_or(|a| a.1)
 }
 
+/// A chord that holds two voices' last notes: one voice's note ends tied where a chord of the
+/// other starts that has its note beside notes of its own, and has nothing printed for as long as
+/// that chord lasts. The note the tie lands on is its voice's, and is given to it (one stem does
+/// for both, where the two voices move alike).
+pub fn part_tied_chords(voices: &mut [Vec<Ev>]) {
+    for from in 0..voices.len() {
+        for k in 1..voices[from].len() {
+            let (e, blank) = (&voices[from][k - 1], &voices[from][k]);
+            if blank.rest != crate::staff::Rest::Blank || !e.is_note() || e.tied.is_empty() {
+                continue;
+            }
+            let (at, tied) = (onsets(&voices[from])[k], e.tied.clone());
+            let chord = (0..voices.len()).filter(|&v| v != from).find_map(|v| {
+                let on = onsets(&voices[v]);
+                (0..voices[v].len()).find_map(|m| {
+                    let c = &voices[v][m];
+                    let theirs = c.places.iter().filter(|p| tied.contains(p)).count();
+                    let whole = on[m] == at
+                        && c.is_note()
+                        && c.grace.is_none()
+                        && c.tuplets.is_empty()
+                        && c.beam_polys.is_empty()
+                        && c.dur == blank.dur
+                        && theirs == tied.len()
+                        && theirs < c.places.len()
+                        && c.place_of.len() == c.heads.len();
+                    // (a tie of that voice's own lands on what stays with it)
+                    let own = m > 0
+                        && !voices[v][m - 1].tied.is_empty()
+                        && voices[v][m - 1].tied.is_disjoint(&tied);
+                    (whole && own).then_some((v, m))
+                })
+            });
+            let Some((v, m)) = chord else { continue };
+            let kept = |c: &Ev, keep: &dyn Fn(&i32) -> bool| {
+                let mut e = c.clone();
+                let on: Vec<bool> = c.place_of.iter().map(keep).collect();
+                let mut i = on.iter();
+                e.heads.retain(|_| *i.next().unwrap());
+                e.place_of.retain(keep);
+                e.places.retain(keep);
+                e.accs.retain(|p, _| keep(p));
+                e.tied.retain(keep);
+                e.tie_close.retain(keep);
+                e.tie_curves.retain(|p, _| keep(p));
+                e
+            };
+            let c = voices[v][m].clone();
+            let mut theirs = kept(&c, &|p| tied.contains(p));
+            theirs.up = e.up;
+            (theirs.marks, theirs.dynamic) = (Vec::new(), None);
+            (theirs.before, theirs.after) = (Vec::new(), Vec::new());
+            (theirs.slur_open, theirs.slur_close) = (0, 0);
+            voices[from][k] = theirs;
+            voices[v][m] = kept(&c, &|p| !tied.contains(p));
+        }
+    }
+}
+
 /// Every tie of a system's bars settled (`all`: bar -> staff -> its voices; `names`: the staves').
 pub fn settle(all: &mut [BarVoices], names: &[String]) {
     let part = |i: usize| names.get(i).map(|n| n.split('.').next().unwrap_or(n));
@@ -724,6 +783,34 @@ mod tests {
         // the note between is as it was
         assert!(v[1].tied.is_empty() && v[1].landed.is_empty());
         assert_eq!((v[1].slur_open, v[1].slur_close), (0, 0));
+    }
+
+    #[test]
+    fn a_chord_two_voices_ties_land_on_is_both_voices() {
+        let half = Q::int(2);
+        let tied = |place: i32| {
+            let mut e = note(0.0, place, half);
+            e.tied.insert(place);
+            e
+        };
+        let mut chord = note(8.0, 30, half);
+        chord.heads.push(chord.heads[0]);
+        chord.place_of = vec![30, 31];
+        chord.places = vec![30, 31];
+        let mut v = vec![
+            vec![tied(30), chord.clone()],
+            vec![tied(31), Ev::spacer(half, 8.0)],
+        ];
+        part_tied_chords(&mut v);
+        assert_eq!((&v[0][1].places, v[0][1].heads.len()), (&vec![30], 1));
+        assert_eq!((&v[1][1].places, v[1][1].heads.len()), (&vec![31], 1));
+        // where the other voice ties nothing into the chord, the chord is left whole
+        let mut v = vec![
+            vec![note(0.0, 30, half), chord],
+            vec![tied(31), Ev::spacer(half, 8.0)],
+        ];
+        part_tied_chords(&mut v);
+        assert_eq!(v[0][1].places, [30, 31]);
     }
 
     #[test]

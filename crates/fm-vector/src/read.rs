@@ -123,6 +123,8 @@ struct Carry {
     /// The key the text so far has said for the score, and for each staff that has its own.
     said_key: Option<i32>,
     own_keys: BTreeMap<String, i32>,
+    /// The bar number printed at the start of the second system, while the first is read.
+    second_printed: Option<i64>,
     /// The score prints its key signature at every system's start.
     reprints: bool,
     time: (i64, i64),
@@ -363,7 +365,8 @@ fn ranges_after_signatures(pg: &Page, staff_glyphs: &[Vec<Glyph>], sp: f64) -> V
 /// The score's systems, where a PDF binds the score with its parts after it, and the page the
 /// parts start on. The parts say the score's music again on fewer staves: after the last system
 /// with all the score's staves, a system that is the first on its page and opens as a piece does
-/// (a clef and a time signature before its first note) starts them, where what follows it is at
+/// (a clef and a time signature before its first note, and no bar number but the first) starts
+/// them, where what follows it is at
 /// least as many systems as the score has (one part alone, or a last movement for fewer voices,
 /// is shorter than the score and stays).
 fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Option<usize>) {
@@ -385,6 +388,8 @@ fn score_without_parts(pages: &[Page], systems: Vec<System>) -> (Vec<System>, Op
         systems[k - 1].page != systems[k].page
             && systems.len() - k > last_full
             && opens(&systems[k])
+            // (a system numbered on is the score's own, its time changed near its start)
+            && printed_number(&pages[systems[k].page], &systems[k]).is_none_or(|n| n <= 1)
     });
     match start {
         Some(k) => {
@@ -577,6 +582,13 @@ fn read_pass(
     // the staves' bars of parts a short system does not tell apart: unread, and counted apart
     // from the bars that could not be read
     let mut untold: Vec<Unread> = Vec::new();
+    // the bars of short systems whose voices have no names, and were taken from the top
+    let mut by_place: Vec<i64> = Vec::new();
+    // and of those with one staff that every voice sings (`together.rs`)
+    let unison = crate::together::unisons(pages, &systems, &short.lone);
+    let mut together: Vec<i64> = Vec::new();
+    // and of those with fewer staves than voices, each system's with their number (`shared.rs`)
+    let mut fewer: Vec<crate::shared::Short> = Vec::new();
     // the staves a tie or slur runs on from, out of the system just read
     let mut went_on: BTreeSet<String> = BTreeSet::new();
     let mut header = String::new();
@@ -704,6 +716,9 @@ fn read_pass(
             .collect();
         carry.system = si;
         carry.page = sys.page;
+        carry.second_printed = (systems.get(si + 1))
+            .filter(|_| first_piece)
+            .and_then(|s| printed_number(&pages[s.page], s));
         let mut read = read_system(
             &pages[sys.page],
             sys,
@@ -720,6 +735,18 @@ fn read_pass(
         // (a short system whose staves fit no choice of the parts at all: which parts it shows
         // is not known, so none of its bars is told)
         let fits_none = sys.staves.len() < all_names.len() && told.is_none() && shown[si].is_none();
+        let untold_short = told.as_ref().is_some_and(|t| t.doubted.is_empty());
+        if untold_short && short.staves[si] > 1 && !unison[si] {
+            fewer.push((
+                read.bars.iter().map(|b| b.number).collect(),
+                short.staves[si],
+            ));
+        }
+        if told.as_ref().is_some_and(|t| t.by_place) && unison[si] {
+            together.extend(read.bars.iter().map(|b| b.number));
+        } else if told.as_ref().is_some_and(|t| t.by_place) {
+            by_place.extend(read.bars.iter().map(|b| b.number));
+        }
         let doubted: Vec<usize> = match fits_none {
             true => (0..parts.len()).collect(),
             false => told.map(|t| t.doubted).unwrap_or_default(),
@@ -787,9 +814,14 @@ fn read_pass(
                 Ok(()) => Ok(()),
                 Err(msg) => {
                     // a tie or slur into the next system lands when that system is there
-                    let open = ["never lands", "never ends", "is never closed"]
-                        .iter()
-                        .any(|w| msg.contains(w));
+                    let open = [
+                        "never lands",
+                        "never ends",
+                        "is never closed",
+                        "has no note to land on",
+                    ]
+                    .iter()
+                    .any(|w| msg.contains(w));
                     // a hairpin or an ottava line may run on over several systems
                     let runs_on = msg.contains("is never closed")
                         && (msg.contains("hairpin")
@@ -1007,6 +1039,60 @@ fn read_pass(
     }
     for u in &unread {
         notices.push(format!("not read, left as a rest: {}", u.why));
+    }
+    let opened = crate::together::opening_clefs(&done);
+    if opened != done && fm_transcribe::compile(&opened).is_ok() {
+        done = opened;
+    }
+    let voices: Vec<String> = (parts.iter())
+        .filter(|p| p.kind == Kind::Voice)
+        .map(|p| p.id.clone())
+        .collect();
+    if !fewer.is_empty() {
+        let out: BTreeSet<i64> = unread.iter().map(|u| u.bar).collect();
+        let shared = crate::shared::share(&done, &voices, &fewer, &out);
+        if !shared.ways.is_empty() && fm_transcribe::compile(&shared.text).is_ok() {
+            done = shared.text;
+            by_place.retain(|b| !shared.from.contains_key(b));
+            for (way, bars) in &shared.ways {
+                notices.push(format!(
+                    "the voices have no names: where fewer are printed they share the staves as \
+                     they go together elsewhere, {way} (bars {})",
+                    crate::shown::runs(bars)
+                ));
+            }
+            for (&bar, staff_of) in &shared.from {
+                let of: Vec<Option<Place>> = (staff_of.iter())
+                    .map(|&s| carry.places.get(&(bar, voices[s].clone())).cloned())
+                    .collect();
+                for (voice, place) in voices.iter().zip(of) {
+                    match place {
+                        Some(p) => carry.places.insert((bar, voice.clone()), p),
+                        None => carry.places.remove(&(bar, voice.clone())),
+                    };
+                }
+            }
+        }
+    }
+    if !together.is_empty() {
+        let with = crate::together::write(&done, &together, &voices[0], &voices[1..]);
+        let bars = crate::shown::runs(&together);
+        match fm_transcribe::compile(&with) {
+            Ok(_) => {
+                done = with;
+                notices.push(format!(
+                    "sung in unison, printed on one staff: written for every voice (bars {bars})"
+                ));
+            }
+            Err(_) => by_place.splice(0..0, together).for_each(drop),
+        }
+    }
+    if !by_place.is_empty() {
+        notices.push(format!(
+            "the voices have no names: where fewer are printed they are taken as the top ones \
+             (bars {})",
+            crate::shown::runs(&by_place)
+        ));
     }
     // a repeat whose endings' numbers and words disagree: taken as judged likelier, said
     if let Ok((settled, found)) = fm_transcribe::settle_repeats_by_words(&done) {
@@ -1857,6 +1943,77 @@ fn not_short_where_filled(voices: &mut BarVoices, evs: &[Vec<Ev>], sp: f64, len:
     }
 }
 
+/// Whether a tie from one of `from`'s heads, its curve at height `cy`, that ends by `by` is to
+/// `to` beside it: the note of another voice a second away, its head set past `by`'s, where `by`
+/// has no head at the tied height.
+fn past_a_second(from: &[Glyph], by: &Ev, to: &Ev, cy: f64, sp: f64) -> bool {
+    let Some(tied) = (from.iter()).min_by(|p, q| (p.y - cy).abs().total_cmp(&(q.y - cy).abs()))
+    else {
+        return false;
+    };
+    let level = |h: &Glyph| (h.y - tied.y).abs() < 0.2 * sp;
+    to.heads.iter().any(level)
+        && !by.heads.iter().any(level)
+        && (by.heads.iter()).any(|h| (h.y - tied.y).abs() < 0.7 * sp)
+        && (to.left() - by.right()).abs() < 0.5 * sp
+}
+
+/// The bar number printed over a system's start: a word of digits alone over its first staff's
+/// left end.
+fn printed_number(pg: &Page, sys: &System) -> Option<i64> {
+    let st = sys.staves.first()?;
+    let sp = st.sp();
+    crate::words::words_of(pg)
+        .iter()
+        .filter(|w| {
+            (w.x0 - st.left).abs() < 3.0 * sp
+                && w.base < st.top() + 0.1 * sp
+                && w.base > st.top() - 6.0 * sp
+        })
+        .find_map(|w| w.text.parse().ok())
+}
+
+/// A score's first bar where one staff's notes are an upbeat shorter than the bar and every other
+/// staff has one whole rest alone: in a time of four quarters such a rest may be four quarters
+/// or the bar's own, and it is the bar's, as long as the upbeat, where it stands in the middle of
+/// the upbeat's notes (beside notes whose rests are hidden it stands clear of them). An upbeat of
+/// more than half the bar is not told from a bar with notes missed.
+fn rests_through_an_upbeat(voices: &mut BarVoices, sp: f64, len: Q) {
+    let lone = |vs: &Vec<Vec<Ev>>| match &vs[..] {
+        [v] => match &v[..] {
+            [e] if e.dur == Q::int(4) => match &e.rest {
+                crate::staff::Rest::Printed(g) => Some((g.x0 + g.x1) / 2.0),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    let (mut rests, mut noted) = (Vec::new(), Vec::new());
+    for v in voices.iter() {
+        let Ok(vs) = v else { return };
+        match lone(vs) {
+            Some(x) => rests.push(x),
+            None => noted.push(vs),
+        }
+    }
+    let short = |vs: &&Vec<Vec<Ev>>| !padded(vs) && held_by(vs).is_some_and(|h| h + h <= len);
+    if rests.is_empty() || noted.is_empty() || !noted.iter().all(short) {
+        return;
+    }
+    let notes = || (noted.iter().flat_map(|vs| vs.iter().flatten())).filter(|e| e.is_note());
+    let first = notes().map(|e| e.left()).fold(f64::MAX, f64::min);
+    let last = notes().map(|e| e.right()).fold(f64::MIN, f64::max);
+    if !(rests.iter()).all(|&x| first - sp < x && x < last + sp) {
+        return;
+    }
+    for vs in voices.iter_mut().flatten() {
+        if lone(vs).is_some() {
+            vs[0][0].rest = crate::staff::Rest::Bar;
+        }
+    }
+}
+
 /// Whether a staff's voices were filled out with blank time (rests the program hid).
 fn padded(voices: &[Vec<Ev>]) -> bool {
     let blank = |e: &Ev| e.rest == crate::staff::Rest::Blank;
@@ -2015,7 +2172,14 @@ fn past_band(
                     || smufl::accidental(g.code).is_some()
                     || g.code == smufl::DOT)
         };
-        for g in pg.glyphs.iter().filter(|g| goes(g)) {
+        // (and the articulation past it, over or under the chord's last head)
+        let past = |g: &Glyph| {
+            smufl::articulation(g.code).is_some()
+                && ((g.x0 + g.x1) / 2.0 - (h.x0 + h.x1) / 2.0).abs() < 0.6 * sp
+                && (0.5 * sp..2.6 * sp).contains(&((g.y - h.y) * dir))
+                && (g.y - band) * dir > 0.0
+        };
+        for g in pg.glyphs.iter().filter(|g| goes(g) || past(g)) {
             if !glyphs
                 .iter()
                 .any(|o| o.code == g.code && o.x0 == g.x0 && o.y == g.y)
@@ -2359,6 +2523,7 @@ fn read_system(
         sp,
         &mut staff_glyphs[last],
     );
+    crate::beside::settle(pg, mine, sides, sp, &mut staff_glyphs);
     let first_event = staff_glyphs
         .iter()
         .flatten()
@@ -2926,6 +3091,16 @@ fn read_system(
             // (within a head's width: the other voice's note of a second is set beside)
             .filter(|&t| ev(t).x < b_x + 1.3 * sp)
             .min_by(|&p, &q| dy(p).total_cmp(&dy(q)));
+        // (a tie into the upper of two voices' notes a second apart ends before the lower one's
+        // head, which stands between)
+        let bnext = match (a, bnext) {
+            (Some(a), Some(bn)) => (notes.iter().copied())
+                .find(|&u| {
+                    u.0 == bn.0 && u != a && past_a_second(&ev(a).heads, ev(bn), ev(u), cy, sp)
+                })
+                .or(Some(bn)),
+            _ => bnext,
+        };
         // a slur: from the note at its left end to the note at its right. Its end stands over
         // (or under) the middle of its note's heads or, on the side its stem is, between
         // that and the stem: the note is the one the end is by across the staff
@@ -3257,16 +3432,28 @@ fn read_system(
         v.dedup();
         v
     };
+    let bar_edges: Vec<(f64, f64)> = (0..groups.len())
+        .map(|b| (if b > 0 { edges[b] } else { left }, edges[b + 1]))
+        .collect();
+    let msys = marks::Sys {
+        pg,
+        staves: mine,
+        names,
+        bars: &bar_edges,
+        sp,
+        right,
+        first_event,
+        ceiling,
+        floor,
+        sung,
+    };
+    let dyn_staff: Vec<usize> = (dyn_glyphs.iter())
+        .map(|g| msys.staff_of_dynamic(g.y))
+        .collect();
     for i in 0..mine.len() {
-        let mine_dyn: Vec<&Glyph> = dyn_glyphs
-            .iter()
-            .filter(|g| {
-                (0..mine.len())
-                    .filter(|&j| mine[j].top() < g.y)
-                    .max()
-                    .unwrap_or(0)
-                    == i
-            })
+        let mine_dyn: Vec<&Glyph> = (dyn_glyphs.iter().zip(&dyn_staff))
+            .filter(|(_, &of)| of == i)
+            .map(|(g, _)| g)
             .collect();
         for w in dynamic_words(mine_dyn, sp) {
             let text: String = w
@@ -3340,21 +3527,6 @@ fn read_system(
     }
 
     // the marks that are not notes: clefs changed, hairpins, words, chord symbols, the pedal, ...
-    let bar_edges: Vec<(f64, f64)> = (0..groups.len())
-        .map(|b| (if b > 0 { edges[b] } else { left }, edges[b + 1]))
-        .collect();
-    let msys = marks::Sys {
-        pg,
-        staves: mine,
-        names,
-        bars: &bar_edges,
-        sp,
-        right,
-        first_event,
-        ceiling,
-        floor,
-        sung,
-    };
     for &(i, x, c) in &clef_marks {
         marks::put(&mut per_bar, &msys, i, x, format!("\\clef:{c}"));
     }
@@ -3396,6 +3568,9 @@ fn read_system(
         if (first_piece && b == 0) || (last_piece && b == groups.len() - 1) {
             let (len, right) = (bar_len(bar_times[b]), edges[b + 1]);
             not_short_where_filled(&mut all_voices[b], &per_bar[b], sp, len, right);
+            if first_piece && b == 0 {
+                rests_through_an_upbeat(&mut all_voices[b], sp, len);
+            }
         }
     }
     // a staff whose notes beamed with the other staff's are read there
@@ -3813,6 +3988,9 @@ fn read_system(
             }
         }
     }
+    for voices in all_voices.iter_mut().flatten().flatten() {
+        crate::ties::part_tied_chords(voices);
+    }
     crate::ties::settle(&mut all_voices, names);
     for voices in all_voices.iter_mut().flatten().flatten() {
         dots_hidden_under_a_beam(voices, sp);
@@ -3945,7 +4123,10 @@ fn read_system(
             .max()
             .unwrap_or(Q::ONE);
         let len = Q::ONE;
-        let pickup = first_piece && b == 0 && held < len;
+        // (an upbeat the score's own numbers count, as the second system's printed number says,
+        // is its bar 1, a short one)
+        let counted = carry.second_printed == Some(nb as i64 + 1);
+        let pickup = first_piece && b == 0 && held < len && !counted;
         if pickup {
             number = 0;
             // (the staves' bars left unread so far, all of this first system, were listed as
@@ -4222,6 +4403,73 @@ fn read_system(
     })
 }
 
+/// What a syllable may find on a sung staff: a note of its own, one a tie reaches, a rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum K {
+    Sung,
+    Tied,
+    Rest,
+}
+
+/// A verse's syllables bar by bar, as the format writes them, a token to each sung note. `kinds`:
+/// each note and rest with its bar, and whether its head is an x (a shout's or a whisper's);
+/// `by_note`: the syllable under each sung note that has one; `ends`: whether the words go back
+/// or end after a bar; `held`: whether a syllable is held into the first, and then out of the
+/// last.
+fn syllable_tokens(
+    kinds: &[(usize, K, bool)],
+    by_note: &BTreeMap<usize, &lyrics::Syl>,
+    ends: &dyn Fn(usize) -> bool,
+    held: &mut bool,
+) -> BTreeMap<usize, Vec<String>> {
+    let mut j = 0;
+    let mut per_bar: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut prev_bar: Option<usize> = None;
+    // (the syllable held was begun on an x)
+    let mut held_shaped = false;
+    for (n, &(b, k, shaped)) in kinds.iter().enumerate() {
+        // the words go back to a repeat's start: nothing is held over its end
+        if prev_bar.is_some_and(|pb| pb != b && ends(pb)) {
+            *held = false;
+        }
+        prev_bar = Some(b);
+        match k {
+            K::Rest => *held = false,
+            K::Tied => {}
+            K::Sung => {
+                let tok = match by_note.get(&j) {
+                    Some(s) => {
+                        *held = true;
+                        held_shaped = shaped;
+                        // (a line drawn with no later note of its own: no `_` says it)
+                        let later = &kinds[n + 1..];
+                        let tied = later.first().is_some_and(|k| k.1 == K::Tied);
+                        let next = later.iter().find(|k| k.1 != K::Tied).map(|k| k.1);
+                        let alone = match next {
+                            Some(K::Sung) => by_note.contains_key(&(j + 1)),
+                            Some(_) => true,
+                            // (out of the system: the next one's notes may say it)
+                            None => tied,
+                        };
+                        let line = if s.ext && alone { "_" } else { "" };
+                        lyrics::clean(&s.text) + if s.cont { "-" } else { line }
+                    }
+                    // (a shout after a sung syllable is none of it)
+                    None if *held && shaped && !held_shaped => {
+                        *held = false;
+                        "*".into()
+                    }
+                    None if *held => "_".into(),
+                    None => "*".into(),
+                };
+                per_bar.entry(b).or_default().push(tok);
+                j += 1;
+            }
+        }
+    }
+    per_bar
+}
+
 /// The words under each voice's staff, as lyric lines by (bar, staff name).
 fn place_words(
     pg: &Page,
@@ -4240,14 +4488,10 @@ fn place_words(
         let sp = staff.sp();
         let (x0, x1) = (read.bars[0].left, read.bars.last().unwrap().right);
         let lines = lyrics::verse_lines(lyrics::band(pg, staff, sys.staves.get(i + 1), x0, x1), sp);
+        let lines = lyrics::without_directions(lines, pg, sp);
         // the sung notes: the upper voice's notes not reached by a tie
-        #[derive(Clone, Copy, PartialEq)]
-        enum K {
-            Sung,
-            Tied,
-            Rest,
-        }
-        let mut kinds: Vec<(usize, K)> = Vec::new();
+        // (and whether the note's head is a shout's or a whisper's, an x)
+        let mut kinds: Vec<(usize, K, bool)> = Vec::new();
         let mut sung_x = Vec::new();
         // (a note a tie lands on takes none, whichever voice the tie came from: `ties::settle`
         // marked them; into the system's first note, the ties the system before left)
@@ -4258,14 +4502,15 @@ fn place_words(
                     continue; // a grace note takes no syllable
                 }
                 if !e.is_note() {
-                    kinds.push((b, K::Rest));
+                    kinds.push((b, K::Rest, false));
                     tie_in.clear();
                     continue;
                 }
+                let shaped = e.heads.iter().any(|h| smufl::head_shape(h.code).is_some());
                 if crate::ties::tied_into(e, &tie_in) {
-                    kinds.push((b, K::Tied));
+                    kinds.push((b, K::Tied, shaped));
                 } else {
-                    kinds.push((b, K::Sung));
+                    kinds.push((b, K::Sung, shaped));
                     sung_x.push((e.left() + e.right()) / 2.0);
                 }
                 tie_in.clear();
@@ -4273,16 +4518,12 @@ fn place_words(
         }
         let over = read.tied_over.get(name).cloned().unwrap_or_default();
         carry.lyric_ties.insert(name.clone(), over);
-        // verse lines with words on few notes are stray marks, when there are others
         let syl_lines: Vec<Vec<lyrics::Syl>> = lines
             .iter()
             .map(|l| lyrics::syllables(l, sp))
             .filter(|s| !s.is_empty())
             .collect();
-        let keep: Vec<&Vec<lyrics::Syl>> = syl_lines
-            .iter()
-            .filter(|s| s.len() > 2 || syl_lines.len() == 1)
-            .collect();
+        let keep = lyrics::sung_lines(&syl_lines, &sung_x, sp);
         for (vi, syls) in keep.iter().enumerate() {
             let at = lyrics::align(syls, &sung_x, sp);
             let by_note: BTreeMap<usize, &lyrics::Syl> = syls
@@ -4291,37 +4532,11 @@ fn place_words(
                 .filter_map(|(s, a)| a.map(|a| (a, s)))
                 .collect();
             let mut held = if vi == 0 { carry.held } else { false };
-            let mut j = 0;
-            let mut per_bar: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-            let mut prev_bar: Option<usize> = None;
-            for &(b, k) in &kinds {
-                // the words go back to a repeat's start: nothing is held over its end
-                if let Some(pb) = prev_bar.filter(|&pb| pb != b) {
-                    if read.bars[pb]
-                        .end
-                        .is_some_and(|e| e == "repeat-end" || e == "final")
-                    {
-                        held = false;
-                    }
-                }
-                prev_bar = Some(b);
-                match k {
-                    K::Rest => held = false,
-                    K::Tied => {}
-                    K::Sung => {
-                        let tok = match by_note.get(&j) {
-                            Some(s) => {
-                                held = true;
-                                lyrics::clean(&s.text) + if s.cont { "-" } else { "" }
-                            }
-                            None if held => "_".into(),
-                            None => "*".into(),
-                        };
-                        per_bar.entry(b).or_default().push(tok);
-                        j += 1;
-                    }
-                }
-            }
+            let ends = |b: usize| {
+                let end = read.bars[b].end.as_ref();
+                end.is_some_and(|e| *e == "repeat-end" || *e == "final")
+            };
+            let per_bar = syllable_tokens(&kinds, &by_note, &ends, &mut held);
             if vi == 0 {
                 carry.held = held;
             }
@@ -5286,6 +5501,29 @@ fn unpair(done: &mut String, text: &mut String, msg: &str) -> Option<String> {
         }
         false
     };
+    if msg.contains("glissando") {
+        // (one that lands on nothing: its line goes)
+        let bar = num_after("from bar ")?;
+        let voice = (msg.split("a glissando in ").nth(1)).and_then(|t| t.split(' ').next());
+        let mut inside = false;
+        for s in [text, done] {
+            for (a, b) in line_spans(s) {
+                let line = &s[a..b];
+                if let Some(n) = line.strip_prefix("bar ") {
+                    inside = n.split_whitespace().next() == Some(bar.as_str());
+                    continue;
+                }
+                let label = line.split_once(':').map_or("", |l| l.0);
+                if inside && line.contains("-gliss") && voice.is_none_or(|v| voice_of(label) == v) {
+                    let without = line.replace("-gliss", "");
+                    s.replace_range(a..b, &without);
+                    return Some(format!("a glissando that lands on no note (bar {bar})"));
+                }
+            }
+            inside = false;
+        }
+        return None;
+    }
     if let Some(k) = msg.find(": a hairpin opens on ") {
         // the hairpin before is closed where the new one opens
         let bar: String = msg[..k].rsplit(' ').next()?.to_string();
@@ -6042,6 +6280,42 @@ mod tests {
         assert_eq!(lost.len(), 2);
         // one that names no bar: nothing
         assert!(blank_named(&mut done, &mut text, "internal: a mark out of place").is_none());
+    }
+
+    #[test]
+    fn a_slide_that_lands_on_nothing_loses_its_line() {
+        let mut done = "bar 3\nV: c5/4 d5/2.-gliss\nV2: e5/1-gliss\n\n".to_string();
+        let mut text = "bar 4 system\nV: r/1\n".to_string();
+        let msg = "bar 4: a glissando in V.1/1 from bar 3 has no note to land on";
+        assert!(unpair(&mut done, &mut text, msg).is_some());
+        assert_eq!(done, "bar 3\nV: c5/4 d5/2.\nV2: e5/1-gliss\n\n");
+    }
+
+    #[test]
+    fn syllables_held_by_ties_and_ended_by_a_shout() {
+        let syl = |text: &str, ext: bool| lyrics::Syl {
+            text: text.into(),
+            x: 0.0,
+            left: 0.0,
+            cont: false,
+            ext,
+        };
+        let (la, lu) = (syl("la", true), syl("lu", false));
+        let said = |kinds: &[(usize, K, bool)], by: &[(usize, &lyrics::Syl)]| {
+            let by: BTreeMap<usize, &lyrics::Syl> = by.iter().copied().collect();
+            let got = syllable_tokens(kinds, &by, &|_| false, &mut false);
+            got.values().map(|t| t.join(" ")).collect::<Vec<_>>()
+        };
+        let (sung, tied) = ((0, K::Sung, false), (0, K::Tied, false));
+        // a line under a tie alone is written with its syllable; one over more notes by them
+        assert_eq!(said(&[sung, tied, sung], &[(0, &la), (1, &lu)]), ["la_ lu"]);
+        assert_eq!(said(&[sung, tied, sung], &[(0, &la)]), ["la _"]);
+        assert_eq!(said(&[sung, sung], &[(0, &la), (1, &lu)]), ["la_ lu"]);
+        assert_eq!(said(&[sung, sung], &[(0, &lu), (1, &la)]), ["lu la"]);
+        // a shout on an x after a sung syllable has none of it; a line of whispers has its own
+        let x = (0, K::Sung, true);
+        assert_eq!(said(&[sung, sung, x], &[(0, &la)]), ["la _ *"]);
+        assert_eq!(said(&[x, x], &[(0, &la)]), ["la _"]);
     }
 
     #[test]
@@ -6860,6 +7134,44 @@ mod tests {
     }
 
     #[test]
+    fn a_system_numbered_on_starts_no_bound_parts() {
+        // two staves, then (on the next page, with a clef and a time) two systems of one
+        let staff = |top: f64| Staff {
+            lines: [top, top + 1.0, top + 2.0, top + 3.0, top + 4.0],
+            left: 0.0,
+            right: 100.0,
+            breaks: Vec::new(),
+        };
+        let sys = |page: usize, tops: &[f64]| System {
+            page,
+            staves: tops.iter().map(|&t| staff(t)).collect(),
+        };
+        let read = |number: &str| {
+            let opening = vec![glyph(0xE050, 1.0, 3.0, 23.0), glyph(0xE084, 6.0, 7.0, 21.0)];
+            let letters = (number.chars().enumerate())
+                .map(|(i, ch)| crate::page::Letter {
+                    ch,
+                    x0: 0.5 * i as f64,
+                    x1: 0.5 * (i + 1) as f64,
+                    base: 18.0,
+                    size: 1.0,
+                    run: 1,
+                })
+                .collect();
+            let second = Page {
+                glyphs: opening,
+                letters,
+                ..Page::default()
+            };
+            let systems = vec![sys(0, &[20.0, 32.0]), sys(1, &[20.0]), sys(1, &[50.0])];
+            score_without_parts(&[Page::default(), second], systems).1
+        };
+        assert_eq!(read(""), Some(1));
+        assert_eq!(read("1"), Some(1));
+        assert_eq!(read("43"), None);
+    }
+
+    #[test]
     fn a_head_past_the_band_on_the_staffs_ledger_lines_is_the_staffs() {
         // a staff's bottom line at 104, its band to 108 (a system close below): a head on the
         // seventh ledger line under it, a flat before it, and a head as far out with no lines
@@ -6872,19 +7184,23 @@ mod tests {
         let low = glyph(0xE0A3, 20.0, 21.2, 111.0);
         let flat = glyph(0xE260, 18.5, 19.4, 111.0);
         let stray = glyph(0xE0A4, 40.0, 41.2, 111.0);
+        // (an accent under it is its too; one as far out with no head is not)
+        let accent = glyph(0xE4A0, 20.0, 21.2, 112.8);
+        let lone = glyph(0xE4A0, 30.0, 31.2, 112.8);
         let pg = Page {
-            glyphs: vec![low, flat, stray],
+            glyphs: vec![low, flat, stray, accent, lone],
             hlines: (1..=7).map(|k| ledger(104.0 + k as f64)).collect(),
             ..Page::default()
         };
         let mut glyphs = Vec::new();
         past_band(&pg, 104.0, 1.0, 108.0, (0.0, 100.0), 1.0, &mut glyphs);
-        assert_eq!(glyphs.len(), 2);
+        assert_eq!(glyphs.len(), 3);
+        assert!(glyphs.iter().any(|g| g.code == 0xE4A0 && g.x0 == 20.0));
         assert!(glyphs.iter().any(|g| g.code == 0xE0A3));
         assert!(glyphs.iter().any(|g| g.code == 0xE260));
         // and none twice
         past_band(&pg, 104.0, 1.0, 108.0, (0.0, 100.0), 1.0, &mut glyphs);
-        assert_eq!(glyphs.len(), 2);
+        assert_eq!(glyphs.len(), 3);
         // over the top staff the same
         let mut glyphs = Vec::new();
         past_band(&pg, 118.0, -1.0, 114.0, (0.0, 100.0), 1.0, &mut glyphs);
@@ -6924,6 +7240,48 @@ mod tests {
         not_short_where_filled(&mut voices, &evs, 1.0, Q::int(4), 40.0);
         // it rests through the bar
         assert_eq!(held_by(voices[1].as_ref().unwrap()), None);
+        assert_eq!(held_by(voices[0].as_ref().unwrap()), Some(Q::int(4)));
+    }
+
+    #[test]
+    fn a_tie_past_a_second_is_to_the_note_at_its_height() {
+        let at =
+            |x: f64, y: f64, up: bool| Ev::new(vec![glyph(0xE0A3, x, x + 1.4, y)], None, Some(up));
+        let from = at(0.0, 10.0, false);
+        let (lower, upper) = (at(20.0, 10.5, true), at(21.6, 10.0, false));
+        assert!(past_a_second(&from.heads, &lower, &upper, 9.0, 1.0));
+        // not to a note that stands clear of it, nor where the nearer note is the tied one
+        assert!(!past_a_second(
+            &from.heads,
+            &lower,
+            &at(24.0, 10.0, false),
+            9.0,
+            1.0
+        ));
+        assert!(!past_a_second(
+            &from.heads,
+            &at(20.0, 10.0, true),
+            &upper,
+            9.0,
+            1.0
+        ));
+    }
+
+    #[test]
+    fn a_whole_rest_in_the_middle_of_an_upbeat_is_the_bar_s() {
+        // three eighths in 4/4, and the other staff's whole rest over the second of them
+        let half = Q::new(1, 2);
+        let upbeat: Vec<Ev> = (0..3)
+            .map(|k| note_at(4.0 * k as f64, half, true))
+            .collect();
+        let evs = vec![vec![rest_at(4.0, Q::int(4))], upbeat.clone()];
+        let mut voices = read_short(&evs, Q::int(4));
+        rests_through_an_upbeat(&mut voices, 1.0, Q::int(4));
+        assert_eq!(held_by(voices[0].as_ref().unwrap()), None);
+        // one clear of the notes is in the middle of a bar whose other rests are not printed
+        let evs = vec![vec![rest_at(20.0, Q::int(4))], upbeat];
+        let mut voices = read_short(&evs, Q::int(4));
+        rests_through_an_upbeat(&mut voices, 1.0, Q::int(4));
         assert_eq!(held_by(voices[0].as_ref().unwrap()), Some(Q::int(4)));
     }
 

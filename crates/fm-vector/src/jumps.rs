@@ -202,7 +202,8 @@ pub fn marks(
         } else if let Some(nums) = ending_numbers(&p.text) {
             // the bracket: a line over the number, starting by it
             let bracket = pg.hlines.iter().find(|l| {
-                l.y < p.base
+                // (a line level with the number's own middle is a tuplet's bracket round it)
+                p.base - l.y > 0.6 * p.size
                     && p.base - l.y < 2.5 * p.size
                     && (l.x0 - p.x0).abs() < 1.5 * p.size
                     && l.x1 - l.x0 > 2.0 * sp
@@ -349,6 +350,13 @@ mod tests {
         let want: Vec<(usize, String)> =
             vec![(1, "1,2".into()), (2, "1,2".into()), (3, "3".into())];
         assert_eq!(marks(&pg, &sys, &bars, 0.0, None).endings, want);
+        // a run of 12 in a bracket, its number in the line's gap, is no ending
+        let run = Page {
+            hlines: vec![line(101.0, 140.0, 70.0), line(150.0, 190.0, 70.0)],
+            numbers: vec![set('1', 142.5, 73.0), set('2', 145.0, 73.0)],
+            ..Page::default()
+        };
+        assert!(marks(&run, &sys, &bars, 0.0, None).endings.is_empty());
         // the same numbers with no brackets over them are no endings
         pg.hlines.clear();
         assert!(marks(&pg, &sys, &bars, 0.0, None).endings.is_empty());

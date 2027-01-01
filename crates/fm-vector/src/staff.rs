@@ -799,7 +799,11 @@ pub fn read_staff_bar(
         }
     }
     loose.sort_by(|a, b| a.x0.total_cmp(&b.x0));
-    for h in loose {
+    for mut h in loose {
+        // (one sign does for a whole and a half note's circled x: by its stem)
+        if h.code == 0xE0B2 {
+            h.code = 0xE0B1;
+        }
         // stemless: whole notes
         if smufl::head(h.code).is_none_or(|d| d < Q::int(4)) && !stemless_grace(&h, &heads, sp) {
             return Err(Untaken::new("a notehead without its stem"));
@@ -1358,7 +1362,8 @@ pub fn tuplet_ratio(text: &str) -> Option<(u32, u32)> {
         Some((a, n)) => (a.trim().parse().ok()?, Some(n.trim().parse().ok()?)),
         None => (text.trim().parse::<u32>().ok()?, None),
     };
-    if !(2..=32).contains(&a) {
+    // (a run written out may have more notes than a whole bar has 32nds)
+    if !(2..=64).contains(&a) {
         return None;
     }
     let n = n.unwrap_or_else(|| {
@@ -4529,6 +4534,8 @@ mod tests {
         assert_eq!(tuplet_ratio("6"), Some((6, 4)));
         assert_eq!(tuplet_ratio("2"), Some((2, 3)));
         assert_eq!(tuplet_ratio("3:2"), Some((3, 2)));
+        // a run over a whole bar of four quarters
+        assert_eq!(tuplet_ratio("35"), Some((35, 32)));
     }
 
     fn head(code: u32, x: f64, y: f64) -> Glyph {

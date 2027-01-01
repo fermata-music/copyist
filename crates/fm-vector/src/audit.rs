@@ -151,10 +151,11 @@ fn printed_marks(pages: &[Page]) -> Vec<Printed> {
             })
             .collect();
         run.sort_by(|a, b| (a.1, a.0.x0).partial_cmp(&(b.1, b.0.x0)).unwrap());
-        let mut last: Option<(&Glyph, usize)> = None;
+        // (of two staves' dynamics one under the other, the letters come by turns)
+        let mut before: Vec<(&Glyph, usize)> = Vec::new();
         for (g, k) in run {
             let joined = (k == dynamic || k == ottava)
-                && last.is_some_and(|(p, pk)| {
+                && before.iter().any(|&(p, pk)| {
                     pk == k
                         && g.x0 - p.x1 < 0.35 * g.size.max(4.0)
                         && (g.y - p.y).abs() < 0.3 * g.size.max(4.0)
@@ -167,7 +168,7 @@ fn printed_marks(pages: &[Page]) -> Vec<Printed> {
                     y: g.y,
                 });
             }
-            last = Some((g, k));
+            before.push((g, k));
         }
     }
     out

@@ -734,6 +734,44 @@ pairs; read by eye, Someone Like You's opening is right note for note. Of the 5 
 staff with no clef found (Carmina Burana, an anthology), 2 no music the reader knows, and one too many
 unread bars. They have no words: their text is outlines too.
 
+## Choir scores with unnamed voices (1 Jan 2027)
+
+One licensed score (Sibelius 6 through a Mac's PDF; treble voices dividing into three to six, piano,
+no voice named, staves left out) read with 342 staves' bars unread. Now none is: 3,883 notes for
+2,026, 2,100 syllables for 452 (a line several voices sing counts once for each). What was missing: which voices a short system shows when none has a
+name (taken as the top ones, said in a notice; refused where the page speaks against it); Type 1
+music fonts told apart; the circled x head, runs of 9, 12 and 35, wavy slides, pedals with no sign;
+a dynamic, hairpin or direction set nearer the staff or system below; syllables set touching; tempos
+in words alone (a number of the reader's own, no `!`).
+
+The choir's unison, one staff marked "unison" or printed up to "3-part split", was the top voice's
+alone, the others resting: it is now written for each (`together.rs`), and a voice the next system
+does not show is out from where the choir divides. Of three voices with the middle one left out, the
+lower is known by its figure going on in the third staff. Who of six sings which of three or four
+staves is read from where each has its own (`shared.rs`): five bars there go 1+2, 3+4, 5+6 note for
+note, and in the four staves the top two are alike in 8 bars of 12, so it is the top pair that
+divides. A notice says it; a score with no such passage keeps the top voices. Accents and dots past halfway
+to the next staff are the note's they stand by (`beside.rs`).
+
+Main's reader to this one, on the sets that may be looked into (staves' bars):
+
+| set | right | wrong | unread |
+| --- | --- | --- | --- |
+| gen | 50,572, the same | 103, the same | 485, the same |
+| cpdl | 12,178 to 12,244 | 255 to 259 | 1,582 to 1,512 |
+| realopen | 722, the same | 14, the same | 5, the same |
+| synth | 1,290, the same | 0 | 0 |
+
+The four more wrong: two in c17, in bars left unread before; two in c09's bar 150, where the page
+prints a triplet and the key has rounded lengths. Marks on gen: dynamics right 4,639 to 4,892,
+tuplets 4,913 to 5,357, words 2,143 to 2,380, hairpins extra 353 to 152, articulations
+11,348 to 11,804 (extra 181 to 5). Lyrics lost 3 of 51,227.
+
+Two sets were added to the private corpus: `treble` (24 scores made by `tools/corpus/treble.py`: all
+5,964 staves' bars right) and `choral` (16 real scores, no keys). Of the 16, 9 read whole; the
+others leave 3 to 170 bars, most of them short systems whose voices nothing on the page tells.
+Not scored on the kept-back sets: `held.py` scores a commit, and this was not one yet.
+
 ## The review: what is left to a person
 
 A bar left unread can be put to a person with the readings the reader could make of it
