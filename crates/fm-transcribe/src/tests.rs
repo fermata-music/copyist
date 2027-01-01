@@ -193,6 +193,14 @@ fn tuplets_nest() {
 }
 
 #[test]
+fn a_tuplet_keeps_its_own_ratio() {
+    // twelve in the time of eight is printed under a 12, not under 3s
+    let x = ok("bar 1\nV: R\nP.1: 12:8{ c5/32 d5 e5 f5 g5 a5 b5 a5 g5 f5 e5 d5 } c5/4\nP.2: R\n");
+    assert!(x.contains("<actual-notes>12</actual-notes><normal-notes>8</normal-notes>"));
+    assert!(!x.contains("<actual-notes>3</actual-notes>"));
+}
+
+#[test]
 fn a_bar_compiles_and_reads_back() {
     let x = ok(
         "bar 1\nV: f4/8 g4 a4 bf4\nV lyrics: Voi che sa- pe-\nP.1: <d4 f4>/4 <d4 f4>\nP.2: bf2/2\n",

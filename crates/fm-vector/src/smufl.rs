@@ -11,7 +11,8 @@ pub fn is_music(c: u32) -> bool {
 /// A notehead's length in quarters: double whole, whole, half, black.
 pub fn head(c: u32) -> Option<Q> {
     match c {
-        0xE0A0 => Some(Q::int(8)),
+        // (round between its strokes, and square)
+        0xE0A0 | 0xE0A1 => Some(Q::int(8)),
         0xE0A2 => Some(Q::int(4)),
         0xE0A3 => Some(Q::int(2)),
         0xE0A4 => Some(Q::ONE),
@@ -23,6 +24,10 @@ pub fn head(c: u32) -> Option<Q> {
         0xE0A7 => Some(Q::int(4)),
         0xE0A8 => Some(Q::int(2)),
         0xE0A9 => Some(Q::ONE),
+        // an x in a circle: whole, half and black
+        0xE0B1 => Some(Q::int(4)),
+        0xE0B2 => Some(Q::int(2)),
+        0xE0B3 => Some(Q::ONE),
         _ => None,
     }
 }
@@ -31,6 +36,7 @@ pub fn head(c: u32) -> Option<Q> {
 pub fn head_shape(c: u32) -> Option<&'static str> {
     match c {
         0xE0A7..=0xE0A9 => Some("x"),
+        0xE0B1..=0xE0B3 => Some("circlex"),
         _ => None,
     }
 }
@@ -356,5 +362,7 @@ D: c5/4 f4 g5-head:x c5
         assert_eq!(head(0xE0A7), Some(Q::int(4)));
         assert_eq!(head(0xE0A8), Some(Q::int(2)));
         assert_eq!(head(0xE0A9), Some(Q::ONE));
+        assert_eq!(head_shape(0xE0B2), Some("circlex"));
+        assert_eq!(head(0xE0B2), Some(Q::int(2)));
     }
 }

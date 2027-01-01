@@ -151,12 +151,16 @@ pub struct Page {
     /// Stroked lines neither level nor upright (hairpins, glissandos, a pedal's change), as
     /// (x0, y0, x1, y1, width) with x0 <= x1.
     pub diagonals: Vec<(f64, f64, f64, f64, f64)>,
+    /// A slide's wavy lines: each one's two ends, left to right.
+    pub slides: Vec<(f64, f64, f64, f64)>,
     /// Guitar chord frames (a grid of strings and frets over the staff), as (x0, y0, x1, y1): their
     /// lines are no stems, their dots no ties, their numbers no fingering.
     pub frames: Vec<(f64, f64, f64, f64)>,
     /// The letter pairs the document shows kerned (`words::kerned_pairs`): None for a page
     /// read alone.
     pub kerned: Option<std::sync::Arc<std::collections::BTreeSet<crate::words::Kern>>>,
+    /// The document shows each word whole, in an operation of its own (`words::shown_whole`).
+    pub whole_words: bool,
     /// The letter pairs the document draws unkerned inside one string
     /// (`words::plain_pairs`): None for a page read alone.
     pub plain: Option<std::sync::Arc<std::collections::BTreeSet<crate::words::Kern>>>,
@@ -236,6 +240,8 @@ pub fn fonts_as_taken(bytes: &[u8]) -> Result<String, String> {
         .map_err(|e| format!("not a PDF it can open ({e:?})"))?;
     let cache = InterpreterCache::new();
     let named = Rc::new(lilypond::glyphs(&pdf));
+    // the legacy music fonts among the Type 1 fonts, which have no name of their own to go by
+    let type1 = Rc::new(type1_music_fonts(&pdf));
     let mut devs = Vec::new();
     for page in pdf.pages().iter() {
         let (w, h) = page.render_dimensions();
@@ -249,6 +255,7 @@ pub fn fonts_as_taken(bytes: &[u8]) -> Result<String, String> {
         );
         let mut dev = Collect {
             named: named.clone(),
+            type1: type1.clone(),
             ..Collect::default()
         };
         interpret_page(page, &mut ctx, &mut dev);
@@ -277,6 +284,8 @@ pub fn read_pages(bytes: &[u8]) -> Result<Vec<Page>, String> {
     let mut out = Vec::new();
     // LilyPond's glyphs, known by their names
     let named = Rc::new(lilypond::glyphs(&pdf));
+    // the legacy music fonts among the Type 1 fonts, which have no name of their own to go by
+    let type1 = Rc::new(type1_music_fonts(&pdf));
     for page in pdf.pages().iter() {
         let (w, h) = page.render_dimensions();
         let t = Affine::new(page.initial_transform(true).as_coeffs());
@@ -289,6 +298,7 @@ pub fn read_pages(bytes: &[u8]) -> Result<Vec<Page>, String> {
         );
         let mut dev = Collect {
             named: named.clone(),
+            type1: type1.clone(),
             ..Collect::default()
         };
         interpret_page(page, &mut ctx, &mut dev);
@@ -316,9 +326,11 @@ pub fn read_pages(bytes: &[u8]) -> Result<Vec<Page>, String> {
     // the kerning, from all the pages' text
     let kerned = std::sync::Arc::new(crate::words::kerned_pairs(&pages));
     let plain = std::sync::Arc::new(crate::words::plain_pairs(&pages));
+    let whole_words = crate::words::shown_whole(&pages);
     for pg in &mut pages {
         pg.kerned = Some(kerned.clone());
         pg.plain = Some(plain.clone());
+        pg.whole_words = whole_words;
     }
     Ok(pages)
 }
@@ -338,6 +350,8 @@ struct Drawn {
     run: usize,
     /// Its outline's height, in ems.
     high: f64,
+    /// Set on a slant: neither level nor upright.
+    slanted: bool,
     /// Its outline's signature (`signature`); 0 for a glyph with no outline to be had.
     sig: u64,
     /// For a glyph of a font known by its glyphs' names (LilyPond's): what it is, or None for
@@ -437,6 +451,19 @@ const NO_UNICODE: char = '\0';
 /// Type 1 font's.
 const TYPE3: u128 = 1;
 const TYPE1: u128 = 1 << 16;
+
+/// The legacy music fonts of a PDF's Type 1 fonts, by glyph.
+fn type1_music_fonts(pdf: &hayro_syntax::Pdf) -> HashMap<u128, String> {
+    crate::names::type1_fonts(pdf, |n| legacy::role_by_name(n).is_some())
+}
+
+/// The key of a Type 1 font known by its name (FNV-1a, over every key above).
+fn key_of_name(name: &str) -> u128 {
+    let hash = name.bytes().fold(0xCBF2_9CE4_8422_2325_u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100_0000_01B3)
+    });
+    (1 << 64) | hash as u128
+}
 
 /// Whether a font's key is a Type 1 font's size, not a font's own key.
 fn is_type1(key: u128) -> bool {
@@ -577,6 +604,9 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
             .count();
         let d = if private * 2 > gs.len() {
             Decoding::Private
+        } else if decoding == Decoding::Private {
+            // (its codes are its bytes: no glyph of it is named as the music font's are)
+            Decoding::Code
         } else {
             decoding
         };
@@ -641,6 +671,8 @@ fn font_roles<'d>(devs: impl Iterator<Item = &'d Collect> + Clone) -> Fonts {
 struct Collect {
     /// The glyphs known by their names (`lilypond::glyphs`), by the interpreter's key.
     named: Rc<HashMap<u128, Option<legacy::Sym>>>,
+    /// The music font each glyph of a Type 1 font is of (`names::type1_fonts`), by the same key.
+    type1: Rc<HashMap<u128, String>>,
     drawn: Vec<Drawn>,
     font_names: HashMap<u128, String>,
     /// The 8s Sibelius sets by a clef an octave off, in its Opus Special font (`clefs_with_8`).
@@ -657,6 +689,7 @@ struct Collect {
     polys: Vec<Vec<(f64, f64)>>,
     curves: Vec<Curve>,
     diagonals: Vec<(f64, f64, f64, f64, f64)>,
+    slides: Vec<(f64, f64, f64, f64)>,
     dashed: Vec<HLine>,
     runs: usize,
     /// The closed straight-edged path stroked last, if nothing was drawn since (`Outlined`).
@@ -996,6 +1029,9 @@ impl Collect {
 
     /// Every glyph drawn, as a music glyph or as letters, by its font.
     fn sort_glyphs(&mut self, fonts: &Fonts) {
+        let mut piled: Vec<Glyph> = Vec::new();
+        // a slide's wavy line, a row of the music font's waves on a slant: its run, its ends
+        let mut slides: Vec<(usize, (f64, f64, f64, f64))> = Vec::new();
         let mut dots: Vec<Glyph> = Vec::new();
         // (the pieces of Encore's staves, an em each: a staff's line is its pieces end to end)
         let mut encore_staff: Vec<HLine> = Vec::new();
@@ -1053,7 +1089,9 @@ impl Collect {
                         y: g.y,
                         size: g.size,
                     });
-                } else {
+                } else if !g.slanted {
+                    // (words along a slide's slant, `gliss.`, are no line of words: their
+                    // letters stand one over another)
                     let x1 = g.x1_adv.unwrap_or(g.x0 + 0.5 * g.size);
                     for ch in g.chars {
                         self.letters.push(Letter {
@@ -1112,9 +1150,20 @@ impl Collect {
                 }
                 continue;
             }
+            if (role, byte, g.slanted) == (Role::Main(Family::Opus), 0x7E, true) {
+                let y = g.y - 0.05 * g.size;
+                match slides.last_mut() {
+                    Some((run, s)) if *run == g.run => (s.2, s.3) = (g.x1_ink, y),
+                    _ => slides.push((g.run, (g.x0, y, g.x1_ink, y))),
+                }
+                continue;
+            }
             let tall = g.high > 0.4;
             let sym = match role {
                 Role::MScore(f, _) => mscore::glyph(f, c as u32),
+                Role::Main(Family::Opus | Family::Either) if g.sig == legacy::SQUARE_BREVE => {
+                    legacy::square_breve()
+                }
                 Role::Main(f) if is_type1(g.font) => legacy::merged_glyph(f, byte, g.high),
                 Role::Main(f) => legacy::main_glyph(f, byte, tall),
                 Role::Special => legacy::special_glyph(byte, tall),
@@ -1148,6 +1197,10 @@ impl Collect {
             };
             if sym.code == legacy::DOT_BY_PLACE || sym.code == lilypond::DOT {
                 dots.push(glyph);
+            } else if role == Role::Special
+                && matches!(sym.code, legacy::WAVE | legacy::TREMOLO_STROKE)
+            {
+                piled.push(glyph);
             } else {
                 self.glyphs.push(glyph);
             }
@@ -1167,6 +1220,24 @@ impl Collect {
             }
         }
         self.hlines.extend(joined);
+        // a tremolo's strokes one over another are one sign; a wave's pieces an arpeggio where they
+        // stand so (side by side they are a trill's line, or a slide's)
+        (self.slides).extend(slides.into_iter().map(|s| s.1).filter(|s| s.2 > s.0));
+        for code in [legacy::WAVE, legacy::TREMOLO_STROKE] {
+            let of: Vec<Glyph> = piled.iter().filter(|g| g.code == code).copied().collect();
+            let at: Vec<(f64, f64)> = of.iter().map(|g| (g.x0, g.y)).collect();
+            let gap = 0.3 * of.first().map_or(0.0, |g| g.size);
+            for (k, n) in legacy::stacked(&at, gap) {
+                if code == legacy::TREMOLO_STROKE {
+                    self.glyphs.push(Glyph {
+                        code: code + (n.min(4) as u32 - 1),
+                        ..of[k]
+                    });
+                } else if n > 1 {
+                    self.glyphs.push(of[k]);
+                }
+            }
+        }
         // a dot is an augmentation dot just right of a notehead, a rest or another such dot, at
         // its height or half a space off it; else a staccato dot
         dots.sort_by(|a, b| a.x0.total_cmp(&b.x0));
@@ -1422,8 +1493,10 @@ impl Collect {
             polys: self.polys,
             curves: self.curves,
             diagonals,
+            slides: self.slides,
             dashed: self.dashed,
             kerned: None,
+            whole_words: false,
             plain: None,
             size,
             pictures: self.pictures,
@@ -1724,14 +1797,27 @@ impl<'a> Device<'a> for Collect {
                     }
                     // (a Type 1 font has no key to be had: its glyphs of one size stand for one
                     // font, which a music font's are)
-                    let font = og
-                        .font_data()
-                        .map_or(TYPE1 + (size * 4.0).round() as u128, |d| {
+                    // (but for one the PDF names as a music font: a key made of the name)
+                    let by_name = || match self.type1.is_empty() {
+                        true => None,
+                        false => self.type1.get(&og.identifier().cache_key()),
+                    };
+                    let font = match og.font_data() {
+                        Some(d) => {
                             self.font_names
                                 .entry(d.cache_key)
                                 .or_insert_with(|| d.postscript_name.unwrap_or_default());
                             d.cache_key
-                        });
+                        }
+                        None => match by_name().cloned() {
+                            Some(name) => {
+                                let key = key_of_name(&name);
+                                self.font_names.entry(key).or_insert(name);
+                                key
+                            }
+                            None => TYPE1 + (size * 4.0).round() as u128,
+                        },
+                    };
                     let outline = og.outline();
                     sig = signature(&outline);
                     (
@@ -1758,6 +1844,10 @@ impl<'a> Device<'a> for Collect {
                 size,
                 run: self.runs,
                 high: ink.map_or(0.0, |b| b.height() / 1000.0),
+                slanted: {
+                    let [a, b, ..] = t.as_coeffs();
+                    a.abs().min(b.abs()) > 0.02 * a.abs().max(b.abs())
+                },
                 sig,
                 named,
             });
@@ -1808,7 +1898,8 @@ impl<'a> Device<'a> for Collect {
 /// 0.35 for a small staff's (a rehearsal piano's under a choir, its lines three apart), whose
 /// heights are known to a tenth each.
 fn even(gap: f64) -> f64 {
-    (0.1 * gap).max(0.35)
+    // (the rows' heights are rounded to a tenth: two gaps alike but for that are 0.05 further apart)
+    (0.1 * gap).max(0.35) + 0.05
 }
 
 /// Whether five rows of long lines start and end together, as a staff's lines do: the lines
@@ -2060,6 +2151,17 @@ mod tests {
                     w: 0.24,
                 })
                 .collect(),
+            ..Page::default()
+        };
+        assert_eq!(pg.staves().len(), 1);
+        // a voice's: 4.32 and 4.08 apart as drawn, 4.4 and 4.0 as rounded
+        let ys = [92.24, 96.56, 100.64, 104.96, 109.04];
+        let hlines = (pg.hlines.iter().zip(ys))
+            .map(|(l, y)| HLine { y, ..*l })
+            .collect();
+        let pg = Page {
+            width: 612.0,
+            hlines,
             ..Page::default()
         };
         assert_eq!(pg.staves().len(), 1);
@@ -2687,6 +2789,7 @@ mod tests {
             size: 20.0,
             run: 0,
             high,
+            slanted: false,
             sig: 0,
             named: None,
         }
@@ -2731,6 +2834,40 @@ mod tests {
         let codes: Vec<u32> = dev.glyphs.iter().map(|g| g.code).collect();
         assert_eq!(codes.iter().filter(|&&c| c == 0xE0A4).count(), 12);
         assert!(codes.contains(&0xE050));
+    }
+
+    #[test]
+    fn a_companion_with_plain_codes_is_read_by_them() {
+        // the music font's glyphs are named as a symbol font's are, its companion's are not
+        let mut dev = Collect::default();
+        let (music, text) = (7, 8);
+        dev.drawn.extend((0..20).map(|_| drawn(music, 0xCF, 0.26)));
+        dev.drawn.extend((0..4).map(|_| Drawn {
+            code: 0x33,
+            chars: vec!['3'],
+            ..drawn(text, 0, 0.4)
+        }));
+        dev.font_names.insert(music, "OpusStd".into());
+        dev.font_names.insert(text, "OpusText".into());
+        let fonts = font_roles([&dev].into_iter());
+        assert_eq!(fonts.get(&text), Some(&(Role::Marks, Decoding::Code)));
+        dev.sort_glyphs(&fonts);
+        assert_eq!(dev.glyphs.iter().filter(|g| g.code == 0xE883).count(), 4);
+    }
+
+    #[test]
+    fn type_1_fonts_of_one_size_are_told_apart_by_their_names() {
+        let mut dev = Collect::default();
+        let (music, text) = (key_of_name("Opus"), key_of_name("OpusText"));
+        assert_ne!(music, text);
+        assert!(!is_type1(music) && !is_type1(text));
+        assert!(is_type1(TYPE1 + 80));
+        dev.drawn.extend((0..20).map(|_| drawn(music, 0xCF, 0.26)));
+        dev.drawn.push(drawn(text, 0x66, 0.4));
+        dev.font_names.insert(music, "Opus".into());
+        dev.font_names.insert(text, "OpusText".into());
+        let fonts = font_roles([&dev].into_iter());
+        assert_eq!(fonts.get(&text).map(|f| f.0), Some(Role::Marks));
     }
 
     #[test]

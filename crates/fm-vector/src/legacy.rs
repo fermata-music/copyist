@@ -188,8 +188,12 @@ pub fn role_by_name(name: &str) -> Option<Role> {
     });
     let n = name.to_ascii_lowercase();
     let has = |s: &str| n.contains(s);
-    let sibelius =
-        has("opus") || has("helsinki") || has("inkpen") || has("reprise") || has("schottmusic");
+    let sibelius = has("opus")
+        || has("helsinki")
+        || has("inkpen")
+        || has("reprise")
+        || has("schottmusic")
+        || has("norfolk");
     let finale = has("maestro")
         || has("petrucci")
         || has("engraver")
@@ -227,6 +231,41 @@ pub fn role_by_name(name: &str) -> Option<Role> {
     }
     None
 }
+
+/// The glyph [`SQUARE_BREVE`] is.
+pub fn square_breve() -> Option<Sym> {
+    sym(0xE0A1)
+}
+
+/// One stroke of a tremolo and one piece of a wavy line, as Opus Special has them: what they say
+/// is in how many stand one over another (`stacked`).
+pub const TREMOLO_STROKE: u32 = 0xE220;
+pub const WAVE: u32 = 0xEAA9;
+
+/// The first (top) of each pile of glyphs, with how many stand in it: glyphs at one place across
+/// the page, each less than `gap` under the last. `at`: each glyph's (x, y).
+pub fn stacked(at: &[(f64, f64)], gap: f64) -> Vec<(usize, usize)> {
+    let mut order: Vec<usize> = (0..at.len()).collect();
+    order.sort_by(|&a, &b| {
+        let key = |k: usize| ((at[k].0 * 10.0).round(), at[k].1);
+        (key(a).0.total_cmp(&key(b).0)).then(key(a).1.total_cmp(&key(b).1))
+    });
+    let mut piles: Vec<(usize, usize, usize)> = Vec::new(); // the first, the last, how many
+    for k in order {
+        match piles.last_mut() {
+            Some(p) if (at[k].0 - at[p.1].0).abs() < 0.2 && at[k].1 - at[p.1].1 < gap => {
+                p.1 = k;
+                p.2 += 1;
+            }
+            _ => piles.push((k, k, 1)),
+        }
+    }
+    piles.into_iter().map(|p| (p.0, p.2)).collect()
+}
+
+/// Sibelius's square breve by its outline (`shapes.rs` says what a signature is): its byte is
+/// not one the PDFs agree on. Seen in six choir scores, each glyph looked at.
+pub const SQUARE_BREVE: u64 = 0xB8EA_8378_7A0E_C4F7;
 
 /// The SMuFL glyph of a byte of the music font. `tall`: the glyph stands higher than a notehead
 /// (told apart where one family has a letter and another a notehead at a byte).
@@ -558,6 +597,15 @@ pub fn special_glyph(byte: u8, tall: bool) -> Option<Sym> {
         0x22 | 0xA2 => small(0xE241),
         // a breve rest, a block filling a space
         0xF2 => sym(0xE4E2),
+        // a half note's head, an x in a circle (a clap, a stamp)
+        0x59 => sym(0xE0B2),
+        // the 8 of an ottava line (its `va` beside it adds nothing), and where a pedal's line
+        // comes up
+        0xD2 => sym(0xE510),
+        0xBF => sym(0xE657),
+        // drawn in chains: a tremolo's strokes one over another, an arpeggio's wave upright
+        0xBE => sym(TREMOLO_STROKE),
+        0xB8 => sym(WAVE),
         _ => None,
     }
 }
@@ -588,10 +636,16 @@ pub fn marks_glyph(byte: u8, tall: bool) -> Option<Sym> {
         0x73 => sym(0xE524),
         0x7A => sym(0xE525),
         0x30..=0x39 => sym(0xE880 + (byte - 0x30) as u32),
-        // the flat and the sharp an edition sets over a note (musica ficta): they stand on
-        // their origin as letters do, where SMuFL's have theirs at the flat's bowl and the
-        // sharp's middle
+        // the note of a metronome mark, by its name's letter: half, quarter, eighth
+        0x68 if tall => sym(0xE1D3),
+        0x71 if tall => sym(0xE1D5),
+        0x65 if tall => sym(0xE1D7),
+        // the flat, the natural and the sharp an edition sets over a note (musica ficta): they
+        // stand on their origin as letters do, where SMuFL's have theirs at the flat's bowl and
+        // the others' middle
         0x62 => risen(0xE260, 0.2),
+        // (the natural: one character, A4 as a Mac has it and A7 as Windows has it)
+        0xA4 | 0xA7 => risen(0xE261, 0.36),
         0x23 => risen(0xE262, 0.37),
         _ => None,
     }
@@ -602,11 +656,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn strokes_one_over_another_are_one_pile() {
+        // three strokes on a stem, one on another at the same height, and one far under the first
+        let at = [(9.0, 1.0), (5.0, 3.0), (5.0, 1.0), (5.0, 2.0), (5.0, 9.0)];
+        let mut piles = stacked(&at, 1.5);
+        piles.sort();
+        assert_eq!(piles, [(0, 1), (2, 3), (4, 1)]);
+    }
+
+    #[test]
     fn a_font_is_known_by_its_name() {
         assert_eq!(role_by_name("ABCDEF+Opus"), Some(Role::Main(Family::Opus)));
         assert_eq!(role_by_name("OpusStd"), Some(Role::Main(Family::Opus)));
         assert_eq!(role_by_name("OpusSpecialStd"), Some(Role::Special));
         assert_eq!(role_by_name("OpusText"), Some(Role::Marks));
+        assert_eq!(role_by_name("NorfolkStd"), Some(Role::Main(Family::Opus)));
+        assert_eq!(role_by_name("NorfolkSpecialStd"), Some(Role::Special));
         // chord symbols are words
         assert_eq!(role_by_name("OpusChords"), None);
         assert_eq!(role_by_name("Maestro"), Some(Role::Main(Family::Maestro)));
@@ -767,12 +832,20 @@ mod tests {
             main_glyph(Family::Maestro, 0x46, true).unwrap().code,
             0xE52D
         );
-        // Opus Text's flat and sharp, as set over a note
+        // Opus Text's flat, natural and sharp, as set over a note
         assert_eq!(marks_glyph(0x62, false).unwrap().code, 0xE260);
+        assert_eq!(marks_glyph(0xA7, false).unwrap().code, 0xE261);
+        assert_eq!(marks_glyph(0xA4, false).unwrap().code, 0xE261);
         assert_eq!(marks_glyph(0x23, false).unwrap().code, 0xE262);
         // a small f is Opus Special's grace notehead, a tall one Opus Text's forte
         assert_eq!(special_glyph(0x66, false).unwrap().scale, 0.6);
         assert!(special_glyph(0x66, true).is_none());
+        // its circled x, its ottava's 8, and where a pedal's line comes up
+        assert_eq!(special_glyph(0x59, false).unwrap().code, 0xE0B2);
+        assert_eq!(special_glyph(0xD2, true).unwrap().code, 0xE510);
+        assert_eq!(special_glyph(0xBF, false).unwrap().code, 0xE657);
+        // Opus Text's quarter note, in a metronome mark
+        assert_eq!(marks_glyph(0x71, true).unwrap().code, 0xE1D5);
         assert_eq!(marks_glyph(0x66, true).unwrap().code, 0xE522);
     }
 }

@@ -9,7 +9,9 @@ reader alone: no model, no picture, no person.
 **Generated answer keys** (`tools/measure`). MuseScore engraves MusicXML songs to PDF and writes
 out what it engraved; the reader reads the PDF; the two are compared one staff's bar at a time.
 A staff's bar is *right* when its notes (start, pitch as spelled, length; grace notes and rests
-apart) are the key's, *unread* when the reader left it as a rest and said so, *wrong* otherwise.
+apart) are the key's, *unread* when the reader listed it as not sure (given as a guess, or a rest where
+no note was seen), *wrong* otherwise. Of the unread, the measure also says how many guesses are
+right: they are never counted with the bars given as read.
 Where the reading has another number of bars than the key, bars are paired by what they hold, so
 a barline missed costs its bar and not the score; a bar the key keeps as two with no barline
 printed between them counts as the one bar the page shows.
@@ -733,6 +735,93 @@ add up or a key signature not made out. No song among them is printed in two key
 pairs; read by eye, Someone Like You's opening is right note for note. Of the 5 refused, 2 have a
 staff with no clef found (Carmina Burana, an anthology), 2 no music the reader knows, and one too many
 unread bars. They have no words: their text is outlines too.
+
+## Choir scores with unnamed voices (1 Jan 2027)
+
+One licensed score (Sibelius 6 through a Mac's PDF; treble voices dividing into three to six, piano,
+no voice named, staves left out) read with 342 staves' bars unread. Now none is: 3,883 notes for
+2,026, 2,100 syllables for 452 (a line several voices sing counts once for each). What was missing: which voices a short system shows when none has a
+name (taken as the top ones, said in a notice; refused where the page speaks against it); Type 1
+music fonts told apart; the circled x head, runs of 9, 12 and 35, wavy slides, pedals with no sign;
+a dynamic, hairpin or direction set nearer the staff or system below; syllables set touching; tempos
+in words alone (a number of the reader's own, no `!`).
+
+The choir's unison, one staff marked "unison" or printed up to "3-part split", was the top voice's
+alone, the others resting: it is now written for each (`together.rs`), and a voice the next system
+does not show is out from where the choir divides. Of three voices with the middle one left out, the
+lower is known by its figure going on in the third staff. Who of six sings which of three or four
+staves is read from where each has its own (`shared.rs`): five bars there go 1+2, 3+4, 5+6 note for
+note, and in the four staves the top two are alike in 8 bars of 12, so it is the top pair that
+divides. A notice says it; a score with no such passage keeps the top voices. Accents and dots past halfway
+to the next staff are the note's they stand by (`beside.rs`).
+
+Main's reader to this one, on the sets that may be looked into (staves' bars):
+
+| set | right | wrong | unread |
+| --- | --- | --- | --- |
+| gen | 50,572, the same | 103, the same | 485, the same |
+| cpdl, its keys mended | 12,225 to 12,301 | 208 to 202 | 1,582 to 1,512 |
+| ficta (new) | 1,063 to 1,796 | 733 to 0 | 4, the same |
+| realopen | 722, the same | 14, the same | 5, the same |
+| synth | 1,290, the same | 0 | 0 |
+
+Marks on gen: dynamics right 4,639 to 4,892,
+tuplets 4,913 to 5,357, words 2,143 to 2,380, hairpins extra 353 to 152, articulations
+11,348 to 11,804 (extra 181 to 5). Lyrics lost 3 of 51,227.
+
+**Signs printed over their notes** (an editor's musica ficta). Two faults: the natural of Sibelius's text
+font was not known (c15, c17); and the sign was carried to the bar's later notes, as one beside a note is.
+It is the one note's (`Ev::over`): c15 prints it again over each note it alters. The real scores hid
+that fault, their repeated notes each having a sign. A sign by the staff over a low note is now its too. The open set
+`ficta` was made for it (`tools/corpus/ficta.py`: 60 scores drawn by MuseScore, 927 such signs, and 248 over
+or under notes they do not alter, a trill's, a chord symbol's, a figured bass's: none of those is taken).
+What it does not show: how Finale, LilyPond and Dorico set such signs; the real ones are Sibelius's, and one
+MuseScore's.
+
+**Seven cpdl keys were wrong and are mended** (`tools/corpus/mend_keys.py`; the corpus's `sets/cpdl/KEYS.md`
+names each bar, and the keys as fetched are kept). Sibelius's export leaves the dot or the triplet off all but a chord's first
+note (c07, c08, c09, c11, c12, c20), c09's triplets were rounded, and c17 had an incipit for a first
+bar. 50 bars counted wrong were the key's. What is mended is where a key contradicts itself or the page,
+never where a reading does.
+
+Known and not mended: in c11's first system, where each staff has an incipit of the old clef before it, the
+staves are paired wrongly (bars 1 to 5).
+
+An upbeat the page counts as bar 1 (its later systems' numbers say so) is numbered 1, not 0: 17 scores (15 in
+gen, c07, c51), each now as its key. Against main, no bar that was right is wrong; the bars a list of wrong ones
+newly names are these scores', one number on.
+
+Three sets were added to the private corpus: `ficta`, `treble` (24 scores made by `tools/corpus/treble.py`: all
+5,964 staves' bars right) and `choral` (16 real scores, no keys). Of the 16, 9 read whole; the
+others leave 3 to 170 bars, most of them short systems whose voices nothing on the page tells.
+Not scored on the kept-back sets: `held.py` scores a commit, and this was not one yet.
+
+### No bar left blank: a best guess, flagged (1 Jan 2027)
+
+A bar the reader was not sure of was left as a rest. It is now given as the best guess at it and
+listed as before (`Unread::guessed`; `guess.rs`), so a person mends a bar that has its notes. Guesses
+are counted as unread, right or wrong. Against main's reader of 28 December, so with the two entries'
+work above:
+
+| | `cpdl` before | `cpdl` after | `gen` before | `gen` after |
+| --- | --- | --- | --- | --- |
+| staves' bars right | 12,225 | 12,528 | 50,572 | 50,572 |
+| wrong | 208 | 197 | 103 | 103 |
+| unread | 1,582 | 1,294 | 485 | 485 |
+| of them guessed | 0 | 1,290 | 0 | 467 |
+| guesses right in every note | | 1,009 | | 174 |
+| left blank | 1,582 | 4 | 485 | 18 |
+
+- **No bar that was right is wrong now.** One that was unread is (`c51` bar 90, one accidental).
+- **Which voices a system shows**, where it leaves staves out and does not say: those with its
+  staves' clefs, then about as high, then the top ones. Most of `cpdl`'s guesses are these.
+- **Also read now**: a square breve; a soprano staff of `c51` whose lines' spacing fell either side
+  of a rounding. A longa is a guess: it is held for longer than its bar.
+- **Still blank**: bars with no note of their own (the notes are beamed with the part's other staff
+  and written there, or the bar holds rests that do not agree with the other staves).
+- **Known and not mended**: `c08`'s systems are paired one staff off; `c28`, `c29` and `c30` have
+  figured bass whose numbers are taken for tuplets; `c34`'s sixth staff slips a bar; `c14` is chant. A time signature that
+  alternates, misread as one (33/42), leaves its bars no guess that fits.
 
 ## The review: what is left to a person
 

@@ -280,6 +280,7 @@ pub fn write_voice_held(
     }
     let mut open: Vec<usize> = Vec::new(); // the tuplet groups open, outermost first
     let mut next_onset = Q::ZERO;
+    let mut last: BTreeMap<i32, i32> = BTreeMap::new(); // each place's alteration, as last written
     for (e, bm) in events.iter().zip(marks) {
         let now = next_onset;
         next_onset += e.takes();
@@ -352,7 +353,9 @@ pub fn write_voice_held(
                 let places: BTreeSet<i32> = e.places.iter().copied().collect();
                 for &place in &e.places {
                     let (alt, mark) = if let Some(&(alt, cautious)) = e.accs.get(&place) {
-                        let redundant = so_far(place, false) == alt;
+                        // (a sign over its note is printed again over the next one it alters)
+                        let again = e.over.contains(&place) && last.get(&place) == Some(&alt);
+                        let redundant = again || so_far(place, false) == alt;
                         (
                             alt,
                             if cautious {
@@ -377,6 +380,7 @@ pub fn write_voice_held(
                         (so_far(place, true), "")
                     };
                     alts.insert(place, alt);
+                    last.insert(place, alt);
                     let mut nm = pitch_name(place, alt) + mark;
                     // (a chord's ties a pitch at a time where they are not all alike)
                     if e.places.len() > 1 && e.tied.contains(&place) && !tied_alike(e) {
@@ -468,6 +472,49 @@ fn tied_alike(e: &Ev) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_over_a_note_is_that_note_s_alone() {
+        // c, c, c on a treble staff's third space, a sharp over the first and over the last
+        let c5 = 35;
+        let note = |sign: bool| {
+            let mut e = Ev::new(Vec::new(), None, Some(true));
+            (e.dur, e.places, e.place_of) = (Q::ONE, vec![c5], vec![c5]);
+            if sign {
+                e.accs.insert(c5, (1, false));
+                e.over.insert(c5);
+            }
+            e
+        };
+        let written = |v: &[Ev]| {
+            let mut printed = Vec::new();
+            let mut t = Q::ZERO;
+            for e in v {
+                printed.extend(e.lasting().map(|(p, a)| (t, p, a)));
+                t += e.takes();
+            }
+            write_voice_across(
+                v,
+                0,
+                &printed,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                Q::ONE,
+                None,
+            )
+            .unwrap()
+            .0
+        };
+        assert_eq!(
+            written(&[note(true), note(false), note(true)]),
+            "cs5/4 c5/4 cs5/4"
+        );
+        assert_eq!(written(&[note(true), note(true)]), "cs5/4 cs5!/4");
+        // beside the note it holds to the bar's end
+        let mut own = note(true);
+        own.over.clear();
+        assert_eq!(written(&[own, note(false)]), "cs5/4 cs5/4");
+    }
 
     #[test]
     fn a_key_signature_inside_the_bar_holds_from_its_note_on() {

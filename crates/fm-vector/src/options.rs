@@ -123,13 +123,10 @@ fn sound(vs: &[Vec<Ev>], fifths: i32) -> Vec<Sound> {
     let mut force: BTreeMap<i32, i32> = BTreeMap::new();
     let mut out = Vec::new();
     for (t, e) in notes {
-        for (&p, &(a, _)) in &e.accs {
-            force.insert(p, a);
-        }
+        force.extend(e.lasting());
         for &p in &e.places {
-            let alt = force
-                .get(&p)
-                .copied()
+            let alt = (e.accs.get(&p).map(|a| a.0))
+                .or_else(|| force.get(&p).copied())
                 .unwrap_or_else(|| crate::write::key_alter(fifths, p));
             out.push((t, p, alt, e.takes()));
         }
@@ -499,7 +496,7 @@ fn lines(
     for v in &plain {
         let mut t = Q::ZERO;
         for e in v {
-            printed.extend(e.accs.iter().map(|(&p, &(a, _))| (t, p, a)));
+            printed.extend(e.lasting().map(|(p, a)| (t, p, a)));
             t += e.takes();
         }
     }

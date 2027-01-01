@@ -94,8 +94,8 @@ fn words_under(pg: &Page, st: &Staff, below: Option<&Staff>) -> usize {
 
 /// Whether a word is one of the terms printed for how to play ("dol.", "cresc.", "Adagio"): an
 /// instrument's staff has them under it too, so they do not make it a voice's.
-fn playing_term(word: &str) -> bool {
-    const TERMS: [&str; 69] = [
+pub(crate) fn playing_term(word: &str) -> bool {
+    const TERMS: [&str; 70] = [
         "dol",
         "dolce",
         "cresc",
@@ -129,6 +129,7 @@ fn playing_term(word: &str) -> bool {
         "sim",
         "simile",
         "smorz",
+        "smorzando",
         "morendo",
         "string",
         "cantabile",
@@ -171,6 +172,47 @@ fn playing_term(word: &str) -> bool {
         .trim_matches(|c: char| !c.is_alphabetic())
         .to_lowercase();
     TERMS.contains(&w.as_str())
+}
+
+/// The speed of a tempo given in words alone, in crotchets a minute: the one its name has on most
+/// metronomes. Only words that are a tempo's: its name first, and after it only what such names are
+/// made up with.
+pub(crate) fn speed_of_words(text: &str) -> Option<u32> {
+    const NAMES: [(&str, u32); 21] = [
+        ("grave", 40),
+        ("largo", 48),
+        ("lento", 52),
+        ("lent", 52),
+        ("langsam", 56),
+        ("larghetto", 60),
+        ("adagio", 60),
+        ("andante", 72),
+        ("andantino", 80),
+        ("maestoso", 84),
+        ("moderato", 92),
+        ("modéré", 92),
+        ("bewegt", 108),
+        ("allegretto", 108),
+        ("allegro", 126),
+        ("lebhaft", 132),
+        ("schnell", 144),
+        ("vivace", 152),
+        ("vivo", 152),
+        ("vif", 152),
+        ("presto", 176),
+    ];
+    let speed = |w: &str| {
+        let w = (w.trim_matches(|c: char| !c.is_alphabetic())).to_lowercase();
+        NAMES.iter().find(|n| n.0 == w).map(|n| n.1)
+    };
+    let mut ws = text.split_whitespace();
+    let first = speed(ws.next()?)?;
+    let rest: Vec<&str> = ws.collect();
+    if !rest.iter().all(|w| speed(w).is_some() || playing_term(w)) {
+        return None;
+    }
+    // (two names, "Andante Moderato": between the two)
+    Some((rest.iter().find_map(|w| speed(w))).map_or(first, |second| (first + second) / 2))
 }
 
 /// The parts, from the fullest system: staves joined by their bars' barlines are a piano's (two at
@@ -236,6 +278,26 @@ pub fn parts(pages: &[Page], systems: &[System]) -> Vec<Part> {
         });
     }
     out
+}
+
+/// By part, whether it is a voice the score names nowhere: no voice has a name beside it in a
+/// system that shows every staff, and no shorter system names two of its single staves (one name
+/// alone, "Unison" or "All", says how many sing and not which part it is).
+pub(crate) fn nameless(pages: &[Page], systems: &[System], parts: &[Part]) -> Vec<bool> {
+    let total: usize = parts.iter().map(|p| p.staff_names().len()).sum();
+    let piano = parts.iter().any(|p| p.kind == Kind::Piano);
+    let named = systems.iter().any(|s| {
+        let pg = &pages[s.page];
+        let shapes = shapes_of(pg, &s.staves, piano);
+        let names = printed_names(pg, &s.staves, &shapes);
+        let singles = (shapes.iter().zip(&names))
+            .filter(|(g, name)| g.len() == 1 && name.is_some())
+            .count();
+        singles > usize::from(s.staves.len() < total)
+    });
+    (parts.iter())
+        .map(|p| !named && p.kind == Kind::Voice)
+        .collect()
 }
 
 /// A system's staves in groups, each a part's: staves the bars' barlines join are one piano's

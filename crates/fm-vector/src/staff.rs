@@ -80,6 +80,9 @@ pub struct Ev {
     pub places: Vec<i32>,
     /// Printed accidentals by place: (alteration, in parentheses).
     pub accs: BTreeMap<i32, (i32, bool)>,
+    /// The places whose accidental is printed over the note, above the staff (musica ficta): that
+    /// one note's, and no later one's in the bar (`lasting`).
+    pub over: BTreeSet<i32>,
     /// A grace note: `Some(slashed)`. It takes no time in its bar.
     pub grace: Option<bool>,
     /// A grace note after its note (a trill's closing notes), not before the next.
@@ -113,6 +116,14 @@ pub struct Ev {
 }
 
 impl Ev {
+    /// Its accidentals that hold at their places to the bar's end: (place, alteration). Not one
+    /// printed over it.
+    pub(crate) fn lasting(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        (self.accs.iter())
+            .filter(|(p, _)| !self.over.contains(p))
+            .map(|(&p, &(a, _))| (p, a))
+    }
+
     pub(crate) fn new(heads: Vec<Glyph>, stem: Option<VLine>, up: Option<bool>) -> Ev {
         let x = heads.iter().map(|h| h.x0).fold(f64::MAX, f64::min);
         Ev {
@@ -137,6 +148,7 @@ impl Ev {
             place_of: Vec::new(),
             places: Vec::new(),
             accs: BTreeMap::new(),
+            over: BTreeSet::new(),
             grace: None,
             grace_after: false,
             tuplets: Vec::new(),
@@ -684,6 +696,32 @@ pub fn read_staff_bar(
     sp: f64,
     clefs: &[(f64, &'static str)],
 ) -> Res<Vec<Ev>> {
+    staff_bar(pg, glyphs, staff, (l, r), sp, clefs, false)
+}
+
+/// What stands in a staff's bar that [`read_staff_bar`] will not take, for a guess at it
+/// (`guess.rs`): a head with no stem is as long as its kind, and of heads that cannot be on one
+/// stem the first ones say.
+pub(crate) fn staff_bar_as_seen(
+    pg: &Page,
+    glyphs: &[Glyph],
+    staff: &Staff,
+    sides: (f64, f64),
+    sp: f64,
+    clefs: &[(f64, &'static str)],
+) -> Res<Vec<Ev>> {
+    staff_bar(pg, glyphs, staff, sides, sp, clefs, true)
+}
+
+fn staff_bar(
+    pg: &Page,
+    glyphs: &[Glyph],
+    staff: &Staff,
+    (l, r): (f64, f64),
+    sp: f64,
+    clefs: &[(f64, &'static str)],
+    as_seen: bool,
+) -> Res<Vec<Ev>> {
     let (top, bottom) = (staff.top(), staff.bottom());
     let inside: Vec<Glyph> = glyphs
         .iter()
@@ -714,6 +752,13 @@ pub fn read_staff_bar(
     let mut chords: BTreeMap<usize, Vec<(Glyph, Option<bool>)>> = BTreeMap::new();
     let mut loose = Vec::new();
     for h in &heads {
+        // (a square breve with a stem is a longa: held past its bar, for as long as the music
+        // says, which the format has no length for)
+        let edge = |v: &VLine| (v.x - h.x0).abs().min((v.x - h.x1).abs()) < 0.3 * sp;
+        let on_it = |v: &VLine| v.y0 - 0.6 * sp <= h.y && h.y <= v.y1 + 0.6 * sp;
+        if h.code == 0xE0A1 && !as_seen && stems.iter().any(|v| edge(v) && on_it(v)) {
+            return Err(Untaken::new("a longa, held for longer than its bar"));
+        }
         // a whole note has no stem (one beside another note's stem is not on it)
         if smufl::head(h.code).is_some_and(|d| d >= Q::int(4)) {
             loose.push(*h);
@@ -799,9 +844,16 @@ pub fn read_staff_bar(
         }
     }
     loose.sort_by(|a, b| a.x0.total_cmp(&b.x0));
-    for h in loose {
+    for mut h in loose {
+        // (one sign does for a whole and a half note's circled x: by its stem)
+        if h.code == 0xE0B2 {
+            h.code = 0xE0B1;
+        }
         // stemless: whole notes
-        if smufl::head(h.code).is_none_or(|d| d < Q::int(4)) && !stemless_grace(&h, &heads, sp) {
+        if smufl::head(h.code).is_none_or(|d| d < Q::int(4))
+            && !stemless_grace(&h, &heads, sp)
+            && !as_seen
+        {
             return Err(Untaken::new("a notehead without its stem"));
         }
         if let Some(c) = out.iter_mut().find(|c| {
@@ -909,7 +961,7 @@ pub fn read_staff_bar(
     let two_stemmed = heads_on_two_stems(&out);
     for c in out.iter_mut() {
         let kinds: BTreeSet<u32> = c.heads.iter().map(|h| h.code).collect();
-        if kinds.len() > 1 {
+        if kinds.len() > 1 && !as_seen {
             return Err(Untaken::new("noteheads of two kinds on one stem"));
         }
         let slashes = c.stem.as_ref().map(slashes_on).unwrap_or_default();
@@ -1277,7 +1329,7 @@ pub fn read_staff_bar(
     editorial_signs(&mut out, &mut accs, &inside, bottom, sp);
     accs.append(&mut said);
     crate::doubt::unclaimed_signs(&mut out, &accs, sp);
-    if out.iter().any(|c| unison_on_one_stem(c, sp)) {
+    if !as_seen && out.iter().any(|c| unison_on_one_stem(c, sp)) {
         return Err(Untaken::new("two heads at one place on one stem"));
     }
     out.sort_by(|a, b| a.x.total_cmp(&b.x).then((!a.is_note()).cmp(&!b.is_note())));
@@ -1292,7 +1344,8 @@ pub fn read_staff_bar(
 /// ornament or articulation (a trill's). An edition sets these signs small as often as not
 /// (Sibelius's, in its text font): a small one is a note's where no ornament or articulation
 /// stands anywhere about it, nor a grace note: an ornament's own sign is small too, set beside or
-/// under it, and so is a grace note's.
+/// under it, and so is a grace note's. It is the one note's (`Ev::over`): an edition prints it
+/// again over each later note of the bar it alters.
 fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bottom: f64, sp: f64) {
     let top = bottom - 4.0 * sp;
     let marks: Vec<&Glyph> = inside
@@ -1312,7 +1365,9 @@ fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bott
             }
             for (hi, h) in c.heads.iter().enumerate() {
                 let off = h.y - g.y;
-                if ((h.x0 + h.x1) / 2.0 - mid).abs() < 0.6 * sp && sp <= off && off < 6.0 * sp {
+                // (over a low note it stands by the staff, however far down the head is)
+                let near = off < 6.0 * sp || top - g.y < 3.5 * sp;
+                if ((h.x0 + h.x1) / 2.0 - mid).abs() < 0.6 * sp && sp <= off && near {
                     under.push((off, ci, hi));
                 }
             }
@@ -1338,14 +1393,22 @@ fn editorial_signs(out: &mut [Ev], accs: &mut Vec<Glyph>, inside: &[Glyph], bott
         if between || (g.size < 0.85 * h.size && about) {
             return true;
         }
-        let c = &mut out[ci];
+        let c = &out[ci];
         let outer = c.heads.iter().all(|h| h.y >= c.heads[hi].y);
         let place = c.place_of[hi];
         if !outer || c.accs.contains_key(&place) {
             return true;
         }
-        c.accs
-            .insert(place, (smufl::accidental(g.code).unwrap(), false));
+        let sign = (smufl::accidental(g.code).unwrap(), false);
+        // (and of every voice that has that head)
+        let (x, y) = (c.heads[hi].x0, c.heads[hi].y);
+        for c in out.iter_mut().filter(|c| c.is_note() && c.grace.is_none()) {
+            let same = |h: &Glyph| (h.x0 - x).abs() < 0.1 * sp && (h.y - y).abs() < 0.1 * sp;
+            if c.heads.iter().any(same) && !c.accs.contains_key(&place) {
+                c.accs.insert(place, sign);
+                c.over.insert(place);
+            }
+        }
         false
     });
 }
@@ -1358,7 +1421,8 @@ pub fn tuplet_ratio(text: &str) -> Option<(u32, u32)> {
         Some((a, n)) => (a.trim().parse().ok()?, Some(n.trim().parse().ok()?)),
         None => (text.trim().parse::<u32>().ok()?, None),
     };
-    if !(2..=32).contains(&a) {
+    // (a run written out may have more notes than a whole bar has 32nds)
+    if !(2..=64).contains(&a) {
         return None;
     }
     let n = n.unwrap_or_else(|| {
@@ -3766,8 +3830,18 @@ mod tests {
         ];
         editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
         assert_eq!(out[0].accs.get(&8), Some(&(1, false)));
+        assert!(out[0].over.contains(&8) && out[0].lasting().next().is_none());
         assert!(out[1].accs.is_empty());
         assert_eq!(accs.len(), 2);
+        // over a low note, below the staff: its, where the sign is by the staff, not up at a
+        // distance from both
+        for (y, its) in [(-2.0, true), (-4.5, false)] {
+            let mut out = vec![note(10.0, 5.0, Q::ONE, true)];
+            out[0].place_of = vec![-2];
+            let mut accs = vec![sign(0xE262, 10.2, y)];
+            editorial_signs(&mut out, &mut accs, &[], 4.0, sp);
+            assert_eq!(out[0].over.contains(&-2), its);
+        }
         // a sign inside the staff is left as it was (a sign before a note, or none of its)
         let mut out = vec![note(10.0, 2.0, Q::ONE, true)];
         out[0].place_of = vec![4];
@@ -4529,6 +4603,8 @@ mod tests {
         assert_eq!(tuplet_ratio("6"), Some((6, 4)));
         assert_eq!(tuplet_ratio("2"), Some((2, 3)));
         assert_eq!(tuplet_ratio("3:2"), Some((3, 2)));
+        // a run over a whole bar of four quarters
+        assert_eq!(tuplet_ratio("35"), Some((35, 32)));
     }
 
     fn head(code: u32, x: f64, y: f64) -> Glyph {
@@ -4610,6 +4686,47 @@ mod tests {
         let clefs = [(f64::MIN, "treble")];
         let evs = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
         assert!(ink(&evs).is_empty(), "{:?}", ink(&evs));
+    }
+
+    #[test]
+    fn a_longa_is_not_taken_for_a_breve_but_seen_as_one() {
+        // a square breve; then with a stem at its right edge, a longa
+        let breve = head(0xE0A1, 5.0, 22.0);
+        let read = |vlines: Vec<VLine>, as_seen: bool| {
+            let pg = Page {
+                width: 600.0,
+                size: 4.0,
+                glyphs: vec![breve],
+                vlines,
+                ..Page::default()
+            };
+            let clefs = [(f64::MIN, "treble")];
+            let sides = (0.0, 30.0);
+            staff_bar(&pg, &[breve], &staff_at_20(), sides, 1.0, &clefs, as_seen)
+        };
+        assert_eq!(read(Vec::new(), false).unwrap()[0].dur, Q::int(8));
+        let longa = vec![stem(breve.x1, 22.0, 26.0)];
+        assert!(read(longa.clone(), false).is_err());
+        assert_eq!(read(longa, true).unwrap()[0].dur, Q::int(8));
+    }
+
+    #[test]
+    fn a_head_with_no_stem_is_as_long_as_its_kind_in_a_guess() {
+        let chant = [head(0xE0A4, 5.0, 22.0), head(0xE0A4, 12.0, 21.0)];
+        let pg = Page {
+            width: 600.0,
+            size: 4.0,
+            glyphs: chant.to_vec(),
+            ..Page::default()
+        };
+        let clefs = [(f64::MIN, "treble")];
+        let (st, sides) = (staff_at_20(), (0.0, 30.0));
+        assert!(staff_bar(&pg, &chant, &st, sides, 1.0, &clefs, false).is_err());
+        let seen = staff_bar(&pg, &chant, &st, sides, 1.0, &clefs, true).unwrap();
+        assert_eq!(
+            seen.iter().map(|e| e.dur).collect::<Vec<_>>(),
+            [Q::ONE, Q::ONE]
+        );
     }
 
     #[test]

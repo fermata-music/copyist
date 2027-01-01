@@ -26,6 +26,7 @@
 //! know, is refused.
 
 mod audit;
+mod beside;
 mod between;
 mod choir;
 mod columns;
@@ -34,6 +35,7 @@ mod dashes;
 mod dotways;
 mod doubt;
 mod frac;
+mod guess;
 mod judge;
 mod jumps;
 mod key;
@@ -54,6 +56,7 @@ mod read;
 mod repeats;
 mod review;
 mod shapes;
+mod shared;
 mod shown;
 mod smufl;
 mod spacing;
@@ -62,6 +65,7 @@ mod stems;
 mod svg;
 mod ties;
 mod times;
+mod together;
 mod tuplets;
 mod unison;
 mod words;

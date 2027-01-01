@@ -78,6 +78,33 @@ pub fn plain_pairs<'a>(pages: impl IntoIterator<Item = &'a Page>) -> BTreeSet<Ke
     out
 }
 
+/// Whether a document shows each word, or each syllable, in text-showing operations of its own
+/// and never cuts one: then two letters that touch but were shown apart are of two words, set
+/// so close that nothing is left between them. (Many programs cut a word anywhere: a document
+/// where more than one in fifty of the letters side by side were shown apart is such a one.)
+pub fn shown_whole<'a>(pages: impl IntoIterator<Item = &'a Page>) -> bool {
+    let (mut inside, mut apart) = (0, 0);
+    for w in pages.into_iter().flat_map(|pg| pg.letters.windows(2)) {
+        if touching(&w[0], &w[1]) {
+            match w[0].run == w[1].run {
+                true => inside += 1,
+                false => apart += 1,
+            }
+        }
+    }
+    inside >= 200 && apart * 50 < inside
+}
+
+/// Two plain letters set side by side with nothing between them, or no more than a kerning.
+fn touching(p: &crate::page::Letter, l: &crate::page::Letter) -> bool {
+    let size = l.size.max(p.size);
+    p.ch.is_ascii_alphabetic()
+        && l.ch.is_ascii_alphabetic()
+        && (l.size - p.size).abs() <= 0.01 * size
+        && (l.base - p.base).abs() <= 0.2 * size
+        && (-KERN..=0.05).contains(&((l.x0 - p.x1) / size))
+}
+
 fn pair_key(a: char, b: char, size: f64) -> Kern {
     (a, b, (size * 10.0).round() as i64)
 }
@@ -140,6 +167,7 @@ pub fn words_of(pg: &Page) -> Vec<Word> {
             let kern = kerned.contains(&pair_key(p.ch, l.ch, size));
             (p.run != l.run
                 && ((l.size - p.size).abs() > 0.01 * size || (gap.abs() > 0.02 * size && !kern)))
+                || (pg.whole_words && p.run != l.run && touching(p, l))
                 || (l.base - p.base).abs() > 0.2 * p.size
                 || gap > 0.05 * size
                 || gap < -0.25 * size // a jump back: the next syllable, placed on its own
@@ -260,6 +288,32 @@ mod tests {
             pg.letters.extend(letters(t, x, k));
         }
         words_of(&pg).into_iter().map(|w| w.text).collect()
+    }
+
+    #[test]
+    fn syllables_that_touch_are_two_words_where_words_are_shown_whole() {
+        // "la" and "mi" shown apart, nothing between them
+        let mut pg = Page::default();
+        pg.letters.extend(letters("la", 0.0, 1));
+        let x = pg.letters[1].x1;
+        pg.letters.extend(letters("mi", x, 2));
+        let texts =
+            |pg: &Page| -> Vec<String> { words_of(pg).into_iter().map(|w| w.text).collect() };
+        assert_eq!(texts(&pg), ["lami"]);
+        assert!(!shown_whole([&pg]));
+        for k in 0..60 {
+            pg.letters.extend(letters("solfa", 0.0, 10 + k));
+        }
+        assert!(shown_whole([&pg]));
+        pg.whole_words = true;
+        assert_eq!(texts(&pg)[..2], ["la", "mi"]);
+        // a document that cuts its words anywhere tells nothing
+        for k in 0..20 {
+            pg.letters.extend(letters("s", 0.0, 100 + 2 * k));
+            let x = pg.letters.last().unwrap().x1;
+            pg.letters.extend(letters("o", x, 101 + 2 * k));
+        }
+        assert!(!shown_whole([&pg]));
     }
 
     #[test]

@@ -258,7 +258,10 @@ pub fn sure(
     for e in evs {
         for p in &e.places {
             if e.accs.contains_key(p) {
-                open.remove(p);
+                // (a sign over the note is its alone: the bar's is as open after it)
+                if !e.over.contains(p) {
+                    open.remove(p);
+                }
             } else if open.contains(p) && !tied.remove(p) {
                 return Err(CARRIED.to_string());
             }
@@ -884,6 +887,7 @@ V: c5/4 d5/4",
             why: format!("bar {bar}, {staff}: a bar whose notes do not add up to the time"),
             place: None,
             beside: Vec::new(),
+            guessed: false,
         }
     }
 

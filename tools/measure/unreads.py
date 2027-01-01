@@ -14,7 +14,7 @@ for f in sorted(os.listdir(out)):
     if not f.endswith(".log"):
         continue
     for l in open(os.path.join(out, f), encoding="utf-8"):
-        if l.startswith("unread\t"):
+        if l.startswith(("unread\t", "guessed\t")):
             c = l.rstrip("\n").split("\t")
             w = re.sub(r"^bar -?\d+, [\w.]+: ", "", c[3])
             # the numbers in a reason are the bar's own: leave them out

@@ -115,9 +115,16 @@ a staccato dot over or under one. A 32nd is a 16th's flag with one added.
 
 **Read in part.** A staff's bar that cannot be read (its voices do not add
 up however its rests are given out, a notehead has no stem, the compiler
-will not have it) is left as a bar's rest and listed in `Reading::unread`
-with its bar, staff and why, and the rest of the score is kept. Past an
-eighth of the staves' bars the PDF is refused for the first of them
+will not have it) is given as the reader's best guess (`guess.rs`): the
+likeliest of its possible readings, or the notes as seen made to fill the
+bar. It is listed in `Reading::unread` with its bar, staff and why, and
+`guessed` set, so that a person checks it: a bar with something in it is
+easier to mend than an empty one. No tie or slur runs out of a guess. Only
+a bar in which no note was seen is left as a rest. In a system that leaves
+staves out and does not say which voices it shows, the notes go to the
+likeliest voices (those with the same clefs, about as high, from the top)
+and their bars are listed the same way. Past an eighth of the staves' bars
+left as rests the PDF is refused for the first of them
 (`read_pdf_leaving` sets the share; 0 refuses at the first). Hairpins and
 ottava lines that pair with nothing are left out a system at a time, and a
 dynamic the format has not is left out, each with a notice.

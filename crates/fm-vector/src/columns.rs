@@ -19,6 +19,9 @@ const ACCIDENTAL: f64 = 1.3;
 const APART: f64 = 1.8;
 /// What starts later stands at least this far right of what starts before it.
 const ON: f64 = 0.3;
+/// Two staves' starts nearer than this in time (in quarters), as a long tuplet's notes come to
+/// another staff's, are set as good as one above the other: which is the later is not told.
+const AS_ONE: (i64, i64) = (1, 16);
 
 /// Why a staff's bar is left unread by this check.
 pub const MISREAD: &str = "notes that do not stand where the bar's other notes say they start";
@@ -123,10 +126,19 @@ pub fn contradict(a: &[Mark], b: &[Mark], sp: f64) -> bool {
     a.iter().any(|p| {
         b.iter().any(|q| match p.at.cmp(&q.at) {
             std::cmp::Ordering::Equal => !above(p, q, sp),
-            std::cmp::Ordering::Less => q.x - p.x < ON * sp,
-            std::cmp::Ordering::Greater => p.x - q.x < ON * sp,
+            std::cmp::Ordering::Less => q.x - p.x < least(p.at, q.at) * sp,
+            std::cmp::Ordering::Greater => p.x - q.x < least(q.at, p.at) * sp,
         })
     })
+}
+
+/// How far right of the earlier of two staves' starts the later stands at least, in spaces.
+fn least(early: Q, late: Q) -> f64 {
+    if late - early < Q::new(AS_ONE.0, AS_ONE.1) {
+        -ON
+    } else {
+        ON
+    }
 }
 
 /// How far a staff's reading is from sure, for choosing between staves that contradict each
@@ -514,6 +526,24 @@ mod tests {
         let mut staves = vec![Ok(two(9.0)), Ok(six)];
         unread_misread_in(&mut staves, 1.0, &scales);
         assert!(staves.iter().any(|s| s.is_err()));
+    }
+
+    #[test]
+    fn starts_a_hair_apart_may_stand_as_one() {
+        // the eighth of nine in the time of eight 32nds, over another staff's seventh 32nd of
+        // eight: it starts a 36th of a quarter later, and stands a little left of it
+        let at = |x: f64, at: Q| Mark {
+            x,
+            at,
+            play: 0.0,
+            wide: false,
+            sign: false,
+        };
+        let (nine, eight) = (at(9.9, Q::new(7, 9)), at(10.0, Q::new(3, 4)));
+        assert!(!contradict(&[nine], &[eight], 1.0));
+        // further off than that it is out of order, and so is a start well after another's
+        assert!(contradict(&[at(9.5, Q::new(7, 9))], &[eight], 1.0));
+        assert!(contradict(&[at(9.9, Q::ONE)], &[eight], 1.0));
     }
 
     #[test]

@@ -39,6 +39,9 @@ fn is_mark(t: &str, open: bool) -> bool {
 
 fn is_dynamic(t: &str) -> bool {
     let l = t.to_lowercase();
+    // (a line drawn after an abbreviation, `rit. - - -`, added its `_` or `-`)
+    let bare = l.trim_end_matches(['-', '_']);
+    let l = if bare.ends_with('.') { bare } else { &l };
     let l = l.trim_end_matches('.');
     matches!(
         l,
@@ -117,6 +120,42 @@ pub fn band(pg: &Page, staff: &Staff, below: Option<&Staff>, x0: f64, x1: f64) -
         }
     }
     words
+}
+
+/// The verse lines without the words that are the next staff's directions: a line with a
+/// metronome mark's note in it is a tempo, and in a line of lyrics a word set in another size
+/// and off the line the rest stand on is none of them.
+pub fn without_directions(lines: Vec<Vec<Word>>, pg: &Page, sp: f64) -> Vec<Vec<Word>> {
+    let metronome = |l: &Vec<Word>| {
+        pg.glyphs.iter().any(|g| {
+            matches!(g.code, 0xE1D2..=0xE1DB | 0xECA2..=0xECAB)
+                && l.iter().any(|w| {
+                    w.text.starts_with('=')
+                        && (w.base - g.y).abs() < 1.0 * sp
+                        && g.x1 <= w.x0 + 0.5 * sp
+                        && w.x0 - g.x1 < 2.0 * sp
+                })
+        })
+    };
+    let mut out = Vec::new();
+    for l in lines.into_iter().filter(|l| !metronome(l)) {
+        // the size and the height most of the line's words are set at
+        let like = |a: &Word, b: &Word| {
+            (a.size - b.size).abs() < 0.02 * b.size && (a.base - b.base).abs() < 0.1 * sp
+        };
+        let alike = |w: &Word| l.iter().filter(|v| like(v, w)).count();
+        let most = l.iter().max_by_key(|w| alike(w)).cloned();
+        // (a line of a few words says nothing of which are the verse's)
+        let Some(most) = most.filter(|w| alike(w) >= 4 && 2 * alike(w) > l.len()) else {
+            out.push(l);
+            continue;
+        };
+        let sung = |w: &Word| {
+            (w.size - most.size).abs() < 0.02 * most.size || (w.base - most.base).abs() < 0.1 * sp
+        };
+        out.push(l.iter().filter(|w| sung(w)).cloned().collect());
+    }
+    out
 }
 
 /// The band's words as verse lines, top to bottom, each left to right.
@@ -284,6 +323,27 @@ pub fn syllables(line: &[Word], sp: f64) -> Vec<Syl> {
     out
 }
 
+/// The verse lines among a staff's lines of words: one with words on few notes is a stray mark
+/// when there are others. Where all are so short (a pickup's one word, over the next staff's
+/// tempo), the first whose every word stands under a sung note is the verse, unless it only says
+/// how to play ("espress.") or numbers something.
+pub fn sung_lines<'a>(lines: &'a [Vec<Syl>], notes_x: &[f64], sp: f64) -> Vec<&'a Vec<Syl>> {
+    if lines.len() == 1 {
+        return lines.iter().collect();
+    }
+    let long: Vec<&Vec<Syl>> = lines.iter().filter(|l| l.len() > 2).collect();
+    if !long.is_empty() {
+        return long;
+    }
+    let under = |s: &Syl| notes_x.iter().any(|x| (x - s.x).abs() < 1.5 * sp);
+    let said =
+        |s: &Syl| s.text.chars().any(char::is_alphabetic) && !crate::layout::playing_term(&s.text);
+    (lines.iter())
+        .find(|l| l.iter().all(under) && l.iter().any(said))
+        .into_iter()
+        .collect()
+}
+
 /// An order-keeping match of syllables to notes (their x): each syllable's note, or None.
 pub fn align(syls: &[Syl], notes_x: &[f64], sp: f64) -> Vec<Option<usize>> {
     let (m, n) = (syls.len(), notes_x.len());
@@ -365,6 +425,41 @@ mod tests {
     }
 
     #[test]
+    fn the_next_staff_s_directions_are_no_lyrics() {
+        let verse = || (0..5).map(|k| w("la", 30.0 * k as f64)).collect::<Vec<_>>();
+        // a direction at nearly the verse's height, in another size
+        let mut line = verse();
+        line.push(Word {
+            base: 101.5,
+            size: 10.4,
+            ..w("softly", 160.0)
+        });
+        let pg = Page::default();
+        assert_eq!(without_directions(vec![line], &pg, 4.0)[0].len(), 5);
+        // a syllable in another size on the verse's own line is sung
+        let mut line = verse();
+        line.push(Word {
+            size: 8.0,
+            ..w("la", 160.0)
+        });
+        assert_eq!(without_directions(vec![line], &pg, 4.0)[0].len(), 6);
+        // a line with a metronome mark's note in it is a tempo
+        let note = crate::page::Glyph {
+            code: 0xE1D5,
+            x0: 40.0,
+            x1: 46.0,
+            y: 100.0,
+            size: 10.0,
+        };
+        let pg = Page {
+            glyphs: vec![note],
+            ..Page::default()
+        };
+        let tempo = vec![w("Giusto", 0.0), w("=72", 47.0)];
+        assert_eq!(without_directions(vec![verse(), tempo], &pg, 4.0).len(), 1);
+    }
+
+    #[test]
     fn a_syllable_keeps_the_marks_the_format_reads_after_a_backslash() {
         assert_eq!(clean("to the"), "to\\ the");
         assert_eq!(clean(" *"), "\\*");
@@ -420,6 +515,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pickups_one_word_over_the_next_staffs_tempo_is_sung() {
+        let line = |ws: &[(&str, f64)]| -> Vec<Syl> {
+            (ws.iter())
+                .map(|(t, x)| Syl {
+                    text: t.to_string(),
+                    x: *x,
+                    left: *x,
+                    cont: false,
+                    ext: false,
+                })
+                .collect()
+        };
+        let (word, tempo) = (
+            line(&[("A", 300.0)]),
+            line(&[("Andante", 40.0), ("mosso", 70.0)]),
+        );
+        let verse = line(&[("la", 300.0), ("lu", 330.0), ("le", 360.0)]);
+        let notes = [301.0, 330.0, 360.0];
+        let two = [word.clone(), tempo.clone()];
+        assert_eq!(sung_lines(&two, &notes, 4.0), [&word]);
+        // Neither stands under a note: none is sung.
+        assert!(sung_lines(&two, &[200.0], 4.0).is_empty());
+        // How to play, or a number, over the verse's word is passed by.
+        for mark in ["espress.", "3"] {
+            let two = [line(&[(mark, 330.0)]), word.clone()];
+            assert_eq!(sung_lines(&two, &notes, 4.0), [&word]);
+        }
+        // Beside a line of words, a short one is a mark still.
+        let with = [verse.clone(), word.clone()];
+        assert_eq!(sung_lines(&with, &notes, 4.0), [&verse]);
+        // Alone it is the verse, wherever it stands.
+        let alone = [tempo.clone()];
+        assert_eq!(sung_lines(&alone, &notes, 4.0), [&tempo]);
+    }
+
+    #[test]
     fn a_word_after_a_hyphen_or_before_one_is_a_syllable_not_a_mark() {
         let texts = |ws: &[Word]| -> Vec<(String, bool, bool)> {
             syllables(ws, 5.0)
@@ -463,6 +594,11 @@ mod tests {
         );
         assert_eq!(
             texts(&[w("la", 0.0), w("mf", 40.0)]),
+            [s("la", false, false)]
+        );
+        // a mark with its line of dashes is a mark still
+        assert_eq!(
+            texts(&[w("la", 0.0), w("rit._", 40.0)]),
             [s("la", false, false)]
         );
         // the plain word "dim", with no dot, is sung; "dim." and "Dim." are marks
