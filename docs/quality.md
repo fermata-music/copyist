@@ -9,7 +9,9 @@ reader alone: no model, no picture, no person.
 **Generated answer keys** (`tools/measure`). MuseScore engraves MusicXML songs to PDF and writes
 out what it engraved; the reader reads the PDF; the two are compared one staff's bar at a time.
 A staff's bar is *right* when its notes (start, pitch as spelled, length; grace notes and rests
-apart) are the key's, *unread* when the reader left it as a rest and said so, *wrong* otherwise.
+apart) are the key's, *unread* when the reader listed it as not sure (given as a guess, or a rest where
+no note was seen), *wrong* otherwise. Of the unread, the measure also says how many guesses are
+right: they are never counted with the bars given as read.
 Where the reading has another number of bars than the key, bars are paired by what they hold, so
 a barline missed costs its bar and not the score; a bar the key keeps as two with no barline
 printed between them counts as the one bar the page shows.
@@ -793,6 +795,33 @@ Three sets were added to the private corpus: `ficta`, `treble` (24 scores made b
 5,964 staves' bars right) and `choral` (16 real scores, no keys). Of the 16, 9 read whole; the
 others leave 3 to 170 bars, most of them short systems whose voices nothing on the page tells.
 Not scored on the kept-back sets: `held.py` scores a commit, and this was not one yet.
+
+### No bar left blank: a best guess, flagged (1 Jan 2027)
+
+A bar the reader was not sure of was left as a rest. It is now given as the best guess at it and
+listed as before (`Unread::guessed`; `guess.rs`), so a person mends a bar that has its notes. Guesses
+are counted as unread, right or wrong. Against main's reader of 28 December, so with the two entries'
+work above:
+
+| | `cpdl` before | `cpdl` after | `gen` before | `gen` after |
+| --- | --- | --- | --- | --- |
+| staves' bars right | 12,225 | 12,528 | 50,572 | 50,572 |
+| wrong | 208 | 197 | 103 | 103 |
+| unread | 1,582 | 1,294 | 485 | 485 |
+| of them guessed | 0 | 1,290 | 0 | 467 |
+| guesses right in every note | | 1,009 | | 174 |
+| left blank | 1,582 | 4 | 485 | 18 |
+
+- **No bar that was right is wrong now.** One that was unread is (`c51` bar 90, one accidental).
+- **Which voices a system shows**, where it leaves staves out and does not say: those with its
+  staves' clefs, then about as high, then the top ones. Most of `cpdl`'s guesses are these.
+- **Also read now**: a square breve; a soprano staff of `c51` whose lines' spacing fell either side
+  of a rounding. A longa is a guess: it is held for longer than its bar.
+- **Still blank**: bars with no note of their own (the notes are beamed with the part's other staff
+  and written there, or the bar holds rests that do not agree with the other staves).
+- **Known and not mended**: `c08`'s systems are paired one staff off; `c28`, `c29` and `c30` have
+  figured bass whose numbers are taken for tuplets; `c34`'s sixth staff slips a bar; `c14` is chant. A time signature that
+  alternates, misread as one (33/42), leaves its bars no guess that fits.
 
 ## The review: what is left to a person
 

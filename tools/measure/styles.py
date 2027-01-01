@@ -42,7 +42,7 @@ def load(style):
         log = os.path.join(name("out", style), i + ".log")
         if os.path.exists(log):
             for l in open(log, encoding="utf-8"):
-                if l.startswith("unread\t"):
+                if l.startswith(("unread\t", "guessed\t")):
                     c = l.split("\t")
                     state.setdefault((i, c[1], c[2]), "unread")
     return rows, state, lines

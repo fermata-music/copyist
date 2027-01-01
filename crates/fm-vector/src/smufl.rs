@@ -11,7 +11,8 @@ pub fn is_music(c: u32) -> bool {
 /// A notehead's length in quarters: double whole, whole, half, black.
 pub fn head(c: u32) -> Option<Q> {
     match c {
-        0xE0A0 => Some(Q::int(8)),
+        // (round between its strokes, and square)
+        0xE0A0 | 0xE0A1 => Some(Q::int(8)),
         0xE0A2 => Some(Q::int(4)),
         0xE0A3 => Some(Q::int(2)),
         0xE0A4 => Some(Q::ONE),

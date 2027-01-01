@@ -446,11 +446,13 @@ def score(style, notes=True):
             status = "refused"
             tally.lost(i, kmarks, ks)
         else:
-            unread = set()
+            unread, guesses = set(), set()
             for l in text.splitlines():
-                if l.startswith("unread\t"):
-                    _, b, st, _ = l.split("\t", 3)
+                if l.startswith(("unread\t", "guessed\t")):
+                    what, b, st, _ = l.split("\t", 3)
                     unread.add((b, st))
+                    if what == "guessed":
+                        guesses.add((b, st))
             rroot, rspans = load_xml(os.path.join(out, i + ".musicxml")), []
             rs, rbars, rnums = xml_bars(rroot, rspans)
             fmn_staves = staves_of(os.path.join(out, i + ".fmn"))
@@ -499,6 +501,19 @@ def score(style, notes=True):
                         name = fmn_staves[si] if si < len(fmn_staves) else "?"
                         if (rnums[rb], name) in unread:
                             c["unread"] += 1
+                            key, got = kbars[kb].get(kk, []), rbars[rb].get(rk, [])
+                            if (rnums[rb], name) in guesses:
+                                c["guessed"] += 1
+                                c["guessed right"] += key == got
+                            else:
+                                c["blank"] += 1
+                                c["blank right"] += key == got
+                            # (the key's notes that are there: pitch, start and length; pitch alone)
+                            here = collections.Counter
+                            c["guess notes"] += len(key)
+                            c["guess notes given"] += len(got)
+                            c["guess notes right"] += sum((here(key) & here(got)).values())
+                            c["guess pitches"] += sum((here(n[1] for n in key) & here(n[1] for n in got)).values())
                         elif kbars[kb].get(kk, []) == rbars[rb].get(rk, []):
                             c["right"] += 1
                         else:
@@ -546,7 +561,14 @@ def score(style, notes=True):
     if sb:
         print(f"  right      {tot['right']:6}  {100 * tot['right'] / sb:5.1f}%")
         print(f"  wrong      {tot['wrong']:6}  {100 * tot['wrong'] / sb:5.1f}%")
-        print(f"  unread     {tot['unread']:6}  {100 * tot['unread'] / sb:5.1f}%  (flagged, left as a rest)")
+        print(f"  unread     {tot['unread']:6}  {100 * tot['unread'] / sb:5.1f}%  (flagged: not sure)")
+        print(f"    guessed    {tot['guessed']:6}  ({tot['guessed right']} of them right, every note of the bar)")
+        print(f"    left blank {tot['blank']:6}  ({tot['blank right']} of them empty in the key too)")
+        if tot["guess notes"]:
+            n = tot["guess notes"]
+            print(f"    their notes: {n} in the key, {tot['guess notes given']} given, {tot['guess notes right']} "
+                  f"right ({100 * tot['guess notes right'] / n:.0f}%), {tot['guess pitches']} of the right pitch "
+                  f"({100 * tot['guess pitches'] / n:.0f}%)")
         print(f"  refused    {tot['refused']:6}  {100 * tot['refused'] / sb:5.1f}%  (the whole score refused)")
         print(f"  miscounted {tot['miscounted']:6}  {100 * tot['miscounted'] / sb:5.1f}%  (a bar of the key the reading has no bar for; {tot['scores miscounted']} scores)")
         print(f"  misaligned {tot['misaligned']:6}  {100 * tot['misaligned'] / sb:5.1f}%  (staves counted otherwise)")

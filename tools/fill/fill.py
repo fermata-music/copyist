@@ -39,7 +39,7 @@ OTTAVA = {"\\8va": 1, "\\8vb": -1, "\\15ma": 2, "\\15mb": -2, "\\loco": 0}
 def unread_of(log):
     out = []
     for l in open(log, encoding="utf-8"):
-        if not l.startswith("unread\t"):
+        if not l.startswith(("unread\t", "guessed\t")):
             continue
         p = l.rstrip("\n").split("\t")
         if len(p) < 11:

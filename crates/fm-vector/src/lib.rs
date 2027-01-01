@@ -35,6 +35,7 @@ mod dashes;
 mod dotways;
 mod doubt;
 mod frac;
+mod guess;
 mod judge;
 mod jumps;
 mod key;

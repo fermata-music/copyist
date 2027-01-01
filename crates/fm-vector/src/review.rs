@@ -491,6 +491,17 @@ impl Build<'_> {
         }
         let staves = vec![staff.to_string()];
         let bars = vec![bar.to_string()];
+        // (no reading of it adds up: the guess the bar is given as, where there is one)
+        if let (Ask::Unread, true, Some(s)) = (ask, choices.is_empty(), s) {
+            let guess = crate::guess::of(s, staff)
+                .and_then(|vs| options::lines_of(&vs, staff, s))
+                .map(|ls| vec![bar_text(fmn, bar, staff, &ls)])
+                .filter(|rw| compiles(fmn, rw));
+            choices.extend(guess.map(|rewrite| Choice {
+                label: "As guessed".into(),
+                rewrite,
+            }));
+        }
         // (a rest beside one reading, so that it is a choice; with none, the bar is written)
         if !latent && choices.len() == 1 {
             choices.push(leave_as_rest(&staves, &bars));
@@ -585,8 +596,9 @@ impl Build<'_> {
         })
     }
 
-    /// A system whose part the page does not tell: one question, a choice a part, each putting
-    /// what was read on that part's staves in every bar of it.
+    /// A system whose parts the page does not tell: one question, a choice for each of the parts
+    /// its staves may be, putting what was read on those parts' staves in every bar of it and
+    /// leaving the others it was not read for at rest. The reading's own guess stands first.
     fn part(&self, system: usize, group: &[(i64, String)], why: &str) -> Question {
         let parts = parts_of(&self.r.fmn);
         let staves: BTreeSet<&String> = group.iter().map(|(_, s)| s).collect();
@@ -601,29 +613,37 @@ impl Build<'_> {
             .unwrap_or_else(|| parts.iter().map(|p| p.0.clone()).collect());
         let part_of = |s: &str| s.split('.').next().unwrap_or(s).to_string();
         // what was read, by bar and staff (named as the reader took the system)
-        let read: Vec<(i64, &String, &Seen, &Vec<Vec<Ev>>)> = (bars.iter())
+        let read: Vec<(i64, &String, &Seen, Vec<Vec<Ev>>)> = (bars.iter())
             .flat_map(|&b| staves.iter().map(move |s| (b, *s)))
             .filter_map(|(b, s)| {
                 let seen = self.seen.get(&(b, s.clone()))?;
-                Some((b, s, seen, seen.read.as_ref().ok()?))
+                let vs = match &seen.read {
+                    Ok(vs) => vs.clone(),
+                    Err(_) => crate::guess::of(seen, s)?,
+                };
+                Some((b, s, seen, vs))
             })
             .collect();
         let taken: Vec<String> = {
             let t: BTreeSet<String> = read.iter().map(|r| part_of(r.1)).collect();
             t.into_iter().collect()
         };
-        let mut order: Vec<String> = taken
-            .iter()
-            .filter(|p| named.contains(p))
-            .cloned()
-            .collect();
-        order.extend(named.iter().filter(|p| !taken.contains(p)).cloned());
+        // (as many of them as were read, in the score's order)
+        let index = |p: &String| named.iter().position(|n| n == p);
+        let taken_at: Vec<usize> = taken.iter().filter_map(index).collect();
+        let n = taken_at.len();
+        let mut order: Vec<Vec<usize>> = in_order(named.len(), n);
+        order.sort_by_key(|c| *c != taken_at);
         let fmn = &self.r.fmn;
         let mut choices = Vec::new();
-        for p in order.iter().take(options::MOST) {
-            let mut rewrite = Vec::new();
+        for shown in order.iter().take(options::MOST) {
+            let mut rewrite: Vec<BarText> = Vec::new();
             for (b, s, seen, vs) in &read {
-                let target = format!("{p}{}", &s[part_of(s).len()..]);
+                let own = part_of(s);
+                let Some(k) = taken_at.iter().position(|&t| named[t] == own) else {
+                    continue;
+                };
+                let target = format!("{}{}", named[shown[k]], &s[own.len()..]);
                 if !staves.contains(&target) {
                     continue;
                 }
@@ -634,12 +654,24 @@ impl Build<'_> {
             if rewrite.is_empty() {
                 continue;
             }
-            let name = parts
-                .iter()
-                .find(|q| q.0 == *p)
-                .map_or(p.as_str(), |q| q.1.as_str());
+            // (what was read for a part this choice does not show goes from it)
+            for (b, s, _, _) in &read {
+                let bar = b.to_string();
+                if !rewrite.iter().any(|t| t.bar == bar && t.staff == **s) {
+                    rewrite.push(BarText {
+                        staff: (*s).clone(),
+                        bar,
+                        fmn: format!("{s}: R"),
+                    });
+                }
+            }
+            let label = |&j: &usize| {
+                let p = &named[j];
+                let name = (parts.iter().find(|q| q.0 == *p)).map_or(p.as_str(), |q| q.1.as_str());
+                format!("\"{name}\" ({p})")
+            };
             choices.push(Choice {
-                label: format!("\"{name}\" ({p})"),
+                label: shown.iter().map(label).collect::<Vec<_>>().join(", "),
                 rewrite,
             });
         }
@@ -672,10 +704,33 @@ impl Build<'_> {
     }
 }
 
+/// Every choice of `n` of `0..of`, each in order.
+fn in_order(of: usize, n: usize) -> Vec<Vec<usize>> {
+    if n == 0 || n > of || of > 12 {
+        return Vec::new();
+    }
+    (0u32..1 << of)
+        .filter(|bits| bits.count_ones() as usize == n)
+        .map(|bits| (0..of).filter(|j| bits >> j & 1 == 1).collect())
+        .collect()
+}
+
 /// What the reader saw in a staff's bar as `.fmn` lines that need not add up: a voice for the
 /// notes with stems up (or none) and one for those with stems down, a rest to the voice that
 /// has no note where it stands. `None` where nothing was seen or it cannot be written.
 fn draft_of(s: &Seen, staff: &str) -> Option<Vec<String>> {
+    let mut voices = drafted(s)?;
+    // (a tuplet the split broke is written without its number, else the notes alone)
+    options::lines_of(&voices, staff, s).or_else(|| {
+        for v in voices.iter_mut().flatten() {
+            v.tuplets.clear();
+        }
+        options::lines_of(&voices, staff, s)
+    })
+}
+
+/// The voices of [`draft_of`].
+pub(crate) fn drafted(s: &Seen) -> Option<Vec<Vec<Ev>>> {
     let mut seen: Vec<Ev> = (s.events.iter())
         .filter(|e| e.rest != Rest::Blank)
         .cloned()
@@ -703,13 +758,7 @@ fn draft_of(s: &Seen, staff: &str) -> Option<Vec<String>> {
         voices[v].push(e.clone());
     }
     voices.retain(|v| !v.is_empty());
-    // (a tuplet the split broke is written without its number, else the notes alone)
-    options::lines_of(&voices, staff, s).or_else(|| {
-        for v in voices.iter_mut().flatten() {
-            v.tuplets.clear();
-        }
-        options::lines_of(&voices, staff, s)
-    })
+    Some(voices)
 }
 
 /// What a read bar's other readings are about, from what the reader was unsure of in it.
@@ -988,7 +1037,7 @@ impl Question {
 }
 
 /// A [`Reading`] as JSON: the `.fmn`, the MusicXML, the counts, the notices and the bars not
-/// read (bar, staff, why, and the place: page from 1, x0, x1, y0, y1).
+/// read for sure (bar, staff, why, whether a guess is given, and the place: page from 1, x0, x1, y0, y1).
 pub fn reading_json(r: &Reading) -> String {
     let unread = list(&r.unread, |u| {
         let place = u.place.as_ref().map_or("null".to_string(), |p| {
@@ -1002,10 +1051,11 @@ pub fn reading_json(r: &Reading) -> String {
             )
         });
         format!(
-            "{{\"bar\":{},\"staff\":{},\"why\":{},\"place\":{place}}}",
+            "{{\"bar\":{},\"staff\":{},\"why\":{},\"guessed\":{},\"place\":{place}}}",
             u.bar,
             js(&u.staff),
-            js(&u.why)
+            js(&u.why),
+            u.guessed
         )
     });
     format!(
@@ -1090,6 +1140,7 @@ P.1: R
             why: "bar 4, P.1: two voices that do not each fill the bar (a voice entering later, or an unseen rest)".into(),
             place: None,
             beside: Vec::new(),
+            guessed: false,
         });
         let r = review_of(reading, Vec::new());
         assert_eq!(r.questions.len(), 1);
@@ -1137,6 +1188,7 @@ P.1: R
                     why: why(bar, staff),
                     place: None,
                     beside: Vec::new(),
+                    guessed: false,
                 });
             }
         }
@@ -1151,7 +1203,17 @@ P.1: R
         let to: Vec<(&str, &str)> = (q.choices[1].rewrite.iter())
             .map(|b| (b.bar.as_str(), b.staff.as_str()))
             .collect();
-        assert_eq!(to, [("1", "Q.1"), ("1", "Q.2"), ("2", "Q.1"), ("2", "Q.2")]);
+        let on_q: Vec<_> = to.iter().filter(|t| t.1.starts_with('Q')).collect();
+        assert_eq!(
+            on_q,
+            [&("1", "Q.1"), &("1", "Q.2"), &("2", "Q.1"), &("2", "Q.2")]
+        );
+        // and takes the guess from the piano's
+        let rests: Vec<&str> = (q.choices[1].rewrite.iter())
+            .filter(|b| b.staff.starts_with('P'))
+            .map(|b| b.fmn.as_str())
+            .collect();
+        assert_eq!(rests, ["P.1: R", "P.2: R", "P.1: R", "P.2: R"]);
         assert!(q.choices[1].rewrite[0].fmn.starts_with("Q.1: g4/4 a4/4"));
     }
 

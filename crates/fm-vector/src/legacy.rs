@@ -232,6 +232,11 @@ pub fn role_by_name(name: &str) -> Option<Role> {
     None
 }
 
+/// The glyph [`SQUARE_BREVE`] is.
+pub fn square_breve() -> Option<Sym> {
+    sym(0xE0A1)
+}
+
 /// One stroke of a tremolo and one piece of a wavy line, as Opus Special has them: what they say
 /// is in how many stand one over another (`stacked`).
 pub const TREMOLO_STROKE: u32 = 0xE220;
@@ -257,6 +262,10 @@ pub fn stacked(at: &[(f64, f64)], gap: f64) -> Vec<(usize, usize)> {
     }
     piles.into_iter().map(|p| (p.0, p.2)).collect()
 }
+
+/// Sibelius's square breve by its outline (`shapes.rs` says what a signature is): its byte is
+/// not one the PDFs agree on. Seen in six choir scores, each glyph looked at.
+pub const SQUARE_BREVE: u64 = 0xB8EA_8378_7A0E_C4F7;
 
 /// The SMuFL glyph of a byte of the music font. `tall`: the glyph stands higher than a notehead
 /// (told apart where one family has a letter and another a notehead at a byte).

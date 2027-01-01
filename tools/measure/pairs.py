@@ -175,7 +175,7 @@ def unread(i):
     p = os.path.join(OUT, f"{i}.log")
     if os.path.exists(p):
         for l in open(p, encoding="utf-8"):
-            if l.startswith("unread\t"):
+            if l.startswith(("unread\t", "guessed\t")):
                 c = l.split("\t")
                 out.add((int(c[1]), c[2]))
     return out

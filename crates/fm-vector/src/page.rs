@@ -1161,6 +1161,9 @@ impl Collect {
             let tall = g.high > 0.4;
             let sym = match role {
                 Role::MScore(f, _) => mscore::glyph(f, c as u32),
+                Role::Main(Family::Opus | Family::Either) if g.sig == legacy::SQUARE_BREVE => {
+                    legacy::square_breve()
+                }
                 Role::Main(f) if is_type1(g.font) => legacy::merged_glyph(f, byte, g.high),
                 Role::Main(f) => legacy::main_glyph(f, byte, tall),
                 Role::Special => legacy::special_glyph(byte, tall),
@@ -1895,7 +1898,8 @@ impl<'a> Device<'a> for Collect {
 /// 0.35 for a small staff's (a rehearsal piano's under a choir, its lines three apart), whose
 /// heights are known to a tenth each.
 fn even(gap: f64) -> f64 {
-    (0.1 * gap).max(0.35)
+    // (the rows' heights are rounded to a tenth: two gaps alike but for that are 0.05 further apart)
+    (0.1 * gap).max(0.35) + 0.05
 }
 
 /// Whether five rows of long lines start and end together, as a staff's lines do: the lines
@@ -2147,6 +2151,17 @@ mod tests {
                     w: 0.24,
                 })
                 .collect(),
+            ..Page::default()
+        };
+        assert_eq!(pg.staves().len(), 1);
+        // a voice's: 4.32 and 4.08 apart as drawn, 4.4 and 4.0 as rounded
+        let ys = [92.24, 96.56, 100.64, 104.96, 109.04];
+        let hlines = (pg.hlines.iter().zip(ys))
+            .map(|(l, y)| HLine { y, ..*l })
+            .collect();
+        let pg = Page {
+            width: 612.0,
+            hlines,
             ..Page::default()
         };
         assert_eq!(pg.staves().len(), 1);

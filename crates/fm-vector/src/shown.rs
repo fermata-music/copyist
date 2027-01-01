@@ -129,12 +129,15 @@ pub(crate) struct Seen {
     pub clefs: Vec<Option<&'static str>>,
     /// Whether words stand under each staff, as a voice's do.
     pub sung: Vec<bool>,
+    /// How high each staff's notes lie ([`heights`]).
+    pub heights: Vec<Option<f64>>,
 }
 
 pub(crate) fn seen(pg: &Page, staves: &[Staff]) -> Seen {
     Seen {
         marks: marks(pg, staves),
         clefs: opening_clefs(pg, staves),
+        heights: heights(pg, staves),
         sung: (0..staves.len())
             .map(|i| {
                 let st = &staves[i];
@@ -147,6 +150,24 @@ pub(crate) fn seen(pg: &Page, staves: &[Staff]) -> Seen {
             })
             .collect(),
     }
+}
+
+/// How high each staff's notes lie by its opening clef: the middle of their heads, in steps of
+/// the scale over C0. None where it has no clef or no note.
+fn heights(pg: &Page, staves: &[Staff]) -> Vec<Option<f64>> {
+    (staves.iter().zip(opening_clefs(pg, staves)))
+        .map(|(st, clef)| {
+            let sp = st.sp();
+            let middle = (st.top() + st.bottom()) / 2.0;
+            let mut off: Vec<f64> = (pg.glyphs.iter())
+                .filter(|g| smufl::head(g.code).is_some() && st.left < g.x0 && g.x0 < st.right)
+                .filter(|g| st.top() - 3.0 * sp < g.y && g.y < st.bottom() + 3.0 * sp)
+                .map(|g| (middle - g.y) / sp * 2.0)
+                .collect();
+            off.sort_by(f64::total_cmp);
+            Some(f64::from(smufl::clef_bottom(clef?) + 4) + off.get(off.len() / 2)?)
+        })
+        .collect()
 }
 
 /// The parts a short system's staves are read as, and those of the score's parts that the page
@@ -206,13 +227,16 @@ fn joins_left(full: &Marks, shown: &[usize]) -> Vec<bool> {
 /// A sign on the page, held against a choice of parts: whether it allows it.
 type Sign<'a> = dyn Fn(&Vec<usize>) -> bool + 'a;
 
+/// A staff's clef, and how high its notes lie ([`heights`]).
+type Own = (Option<&'static str>, Option<f64>);
+
 /// Of the `choices` of parts for a short system, the ones the page allows, and so what the
 /// system is read as. `full`: the fullest system's grouping; `clef_before`: the clef a staff
 /// (by name) was last left in, where it has been read; `prefer`: the choice to read by when
 /// more than one is left; `nameless`: the parts that are voices the score names nowhere; `goes_on`: whether a tie or slur ran on into this system from a staff
 /// (by name) at the end of the system before, so that its part has a note here and is shown. A
 /// sign that leaves no choice at all is not counted (it was misread, or the program sets it
-/// otherwise). None when there is no choice to begin with.
+/// otherwise). `own`: what each of the score's staves is like where all are shown. None when there is no choice to begin with.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tell(
     choices: &[Vec<usize>],
@@ -223,6 +247,7 @@ pub(crate) fn tell(
     goes_on: &dyn Fn(&str) -> bool,
     prefer: Option<&Vec<usize>>,
     nameless: &[bool],
+    own: &[Own],
 ) -> Option<Told> {
     let mut left: Vec<&Vec<usize>> = choices.iter().collect();
     let some_voice = parts.iter().any(|p| p.kind == Kind::Voice);
@@ -265,7 +290,34 @@ pub(crate) fn tell(
             left = kept;
         }
     }
+    // (read as the likeliest: where only voices are in doubt, the ones whose own staves have
+    // these clefs and lie about as high, and of those that do alike the top ones; else the one
+    // preferred)
+    let voices_only = left.iter().all(|c| {
+        (c.iter().filter(|j| !left[0].contains(j)))
+            .chain(left[0].iter().filter(|j| !c.contains(j)))
+            .all(|&j| parts[j].kind == Kind::Voice)
+    });
+    let off = |c: &Vec<usize>| -> (usize, i64) {
+        let shown = staves_of(c, parts);
+        let other_clef = (shown.iter().zip(&seen.clefs))
+            .filter(|(s, here)| {
+                let own = own.get(s.1).and_then(|o| o.0);
+                own.is_some() && here.is_some() && own != **here
+            })
+            .count();
+        let apart = (shown.iter().zip(&seen.heights))
+            .filter_map(|(s, here)| Some((own.get(s.1)?.1? - (*here)?).abs()))
+            // (to a fifth or so: two voices on one staff lie between their own)
+            .map(|d| (d / 5.0) as i64)
+            .sum();
+        (other_clef, apart)
+    };
     let read = match prefer.filter(|p| left.contains(p)) {
+        _ if left.len() > 1 && voices_only => left
+            .iter()
+            .copied()
+            .min_by_key(|c| (off(c), (*c).clone()))?,
         Some(p) => p,
         None => left.iter().copied().max()?,
     };
@@ -307,6 +359,8 @@ pub(crate) fn tell(
 /// each short system's choices of parts with what it shows.
 pub(crate) struct Short {
     full: Marks,
+    /// By staff of the score, as the systems that show every staff have it.
+    own: Vec<Own>,
     /// By system: its choices and what it shows; None for a system that shows every staff.
     systems: Vec<Option<(Vec<Vec<usize>>, Seen)>>,
     /// By part: whether it is a voice the score names nowhere.
@@ -371,6 +425,18 @@ pub(crate) fn short(pages: &[Page], systems: &[System], parts: &[Part]) -> Short
         .max_by_key(|s| s.staves.len())
         .map(|s| marks(&pages[s.page], &s.staves))
         .unwrap_or_default();
+    let whole: Vec<Seen> = (systems.iter())
+        .filter(|s| s.staves.len() == total)
+        .map(|s| seen(&pages[s.page], &s.staves))
+        .collect();
+    let own = (0..total)
+        .map(|i| {
+            let mut at: Vec<f64> = whole.iter().filter_map(|s| s.heights[i]).collect();
+            at.sort_by(f64::total_cmp);
+            let clef = whole.iter().find_map(|s| s.clefs[i]);
+            (clef, at.get(at.len() / 2).copied())
+        })
+        .collect();
     let nameless = layout::nameless(pages, systems, parts);
     // (the voices with no names stand over the other parts, and those are always shown)
     let voices = nameless.iter().filter(|n| **n).count();
@@ -407,6 +473,7 @@ pub(crate) fn short(pages: &[Page], systems: &[System], parts: &[Part]) -> Short
         .collect();
     Short {
         full,
+        own,
         systems,
         nameless,
         next,
@@ -435,6 +502,7 @@ impl Short {
             goes_on,
             prefer,
             &self.nameless,
+            &self.own,
         )?;
         if let (true, Some(next)) = (told.by_place, &self.next[si]) {
             let others = told.parts.iter().filter(|&&j| !self.nameless[j]);
@@ -514,6 +582,7 @@ mod tests {
             },
             clefs: vec![Some("treble"), Some("treble"), Some("bass")],
             sung: vec![sung, false, false],
+            heights: Vec::new(),
         }
     }
 
@@ -532,8 +601,38 @@ mod tests {
             &no,
             None,
             &[],
+            &[],
         );
         assert_eq!(told.unwrap().doubted, [0, 1]);
+    }
+
+    #[test]
+    fn of_voices_in_doubt_the_likeliest_has_the_staff_s_clef_and_height() {
+        let (parts, full) = two_voices();
+        let choices = vec![vec![0, 2], vec![1, 2]];
+        let none = |_: &str| None;
+        let no = |_: &str| false;
+        let treble = Some("treble");
+        let own = [
+            (treble, Some(36.0)),
+            (Some("bass"), Some(22.0)),
+            (None, None),
+            (None, None),
+        ];
+        let read = |clef: Option<&'static str>, height: f64| {
+            let mut seen = seen_one_voice(true);
+            seen.clefs[0] = clef;
+            seen.heights = vec![Some(height), None, None];
+            let told = tell(&choices, &parts, &full, &seen, &none, &no, None, &[], &own).unwrap();
+            // (a guess all the same: both stay in doubt)
+            assert_eq!(told.doubted, [0, 1]);
+            told.parts
+        };
+        assert_eq!(read(treble, 35.0), [0, 2]);
+        assert_eq!(read(Some("bass"), 35.0), [1, 2]);
+        // no clef drawn: by its height, and where that says nothing the top one
+        assert_eq!(read(None, 22.0), [1, 2]);
+        assert_eq!(read(None, 29.0), [0, 2]);
     }
 
     #[test]
@@ -550,6 +649,7 @@ mod tests {
             &none,
             &on,
             None,
+            &[],
             &[],
         );
         assert_eq!(
@@ -570,6 +670,7 @@ mod tests {
             &none,
             &both,
             None,
+            &[],
             &[],
         );
         assert_eq!(told.unwrap().doubted, [0, 1]);
@@ -592,7 +693,7 @@ mod tests {
         // words under the piano's upper staff too (its marks): they do not count against it
         let mut seen = seen_one_voice(true);
         seen.sung[1] = true;
-        let told = tell(&choices, &parts, &full, &seen, &none, &no, None, &[]).unwrap();
+        let told = tell(&choices, &parts, &full, &seen, &none, &no, None, &[], &[]).unwrap();
         assert_eq!((told.parts, told.doubted), (vec![1, 2], vec![]));
         // no words: the instrument or the voice
         let told = tell(
@@ -603,6 +704,7 @@ mod tests {
             &none,
             &no,
             None,
+            &[],
             &[],
         );
         assert_eq!(told.unwrap().doubted, [0, 1]);
@@ -625,7 +727,7 @@ mod tests {
         let no = |_: &str| false;
         let mut seen = seen_one_voice(true);
         seen.clefs[0] = Some("treble8");
-        let told = tell(&choices, &parts, &full, &seen, &before, &no, None, &[]).unwrap();
+        let told = tell(&choices, &parts, &full, &seen, &before, &no, None, &[], &[]).unwrap();
         assert_eq!((told.parts, told.doubted), (vec![1, 2], vec![]));
     }
 
@@ -649,11 +751,12 @@ mod tests {
             },
             clefs: vec![None; 4],
             sung: vec![false; 4],
+            heights: Vec::new(),
         };
         let choices = vec![vec![1, 2]];
         let none = |_: &str| None;
         let no = |_: &str| false;
-        let told = tell(&choices, &parts, &full, &seen, &none, &no, None, &[]).unwrap();
+        let told = tell(&choices, &parts, &full, &seen, &none, &no, None, &[], &[]).unwrap();
         assert_eq!((told.parts, told.doubted), (vec![1, 2], vec![]));
     }
 
@@ -671,7 +774,15 @@ mod tests {
         let seen = seen_one_voice(true);
         let told = |goes_on: &dyn Fn(&str) -> bool, nameless: &[bool]| {
             tell(
-                &choices, &parts, &full, &seen, &none, goes_on, None, nameless,
+                &choices,
+                &parts,
+                &full,
+                &seen,
+                &none,
+                goes_on,
+                None,
+                nameless,
+                &[],
             )
             .unwrap()
         };
@@ -697,6 +808,7 @@ mod tests {
             &no,
             None,
             &[true, true, false],
+            &[],
         )
         .unwrap();
         assert!(!got.by_place);

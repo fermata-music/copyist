@@ -887,6 +887,7 @@ V: c5/4 d5/4",
             why: format!("bar {bar}, {staff}: a bar whose notes do not add up to the time"),
             place: None,
             beside: Vec::new(),
+            guessed: false,
         }
     }
 

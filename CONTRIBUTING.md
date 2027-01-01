@@ -38,6 +38,8 @@ steps: they are scored by `held.py` alone, when a body of work is finished (see 
    - by looking at it: the bar, before and after, against the key.
    - A bar that was right and is now wrong stops the merge. A bar that was unread and is now
      wrong is worse than it looks: an unread bar says so, a wrong one does not.
+   - A bar the reader is not sure of is given as a guess and listed (`Unread::guessed`), not left
+     blank. A guess counts as unread, right or wrong: never stop listing a bar to win a right one.
 4. **The PDFs the change was made for are added to a set** (an open one: they have been tuned
    on), with the edition's MusicXML as the key where there is one. What a contributor measured
    is measured again here.

@@ -696,6 +696,32 @@ pub fn read_staff_bar(
     sp: f64,
     clefs: &[(f64, &'static str)],
 ) -> Res<Vec<Ev>> {
+    staff_bar(pg, glyphs, staff, (l, r), sp, clefs, false)
+}
+
+/// What stands in a staff's bar that [`read_staff_bar`] will not take, for a guess at it
+/// (`guess.rs`): a head with no stem is as long as its kind, and of heads that cannot be on one
+/// stem the first ones say.
+pub(crate) fn staff_bar_as_seen(
+    pg: &Page,
+    glyphs: &[Glyph],
+    staff: &Staff,
+    sides: (f64, f64),
+    sp: f64,
+    clefs: &[(f64, &'static str)],
+) -> Res<Vec<Ev>> {
+    staff_bar(pg, glyphs, staff, sides, sp, clefs, true)
+}
+
+fn staff_bar(
+    pg: &Page,
+    glyphs: &[Glyph],
+    staff: &Staff,
+    (l, r): (f64, f64),
+    sp: f64,
+    clefs: &[(f64, &'static str)],
+    as_seen: bool,
+) -> Res<Vec<Ev>> {
     let (top, bottom) = (staff.top(), staff.bottom());
     let inside: Vec<Glyph> = glyphs
         .iter()
@@ -726,6 +752,13 @@ pub fn read_staff_bar(
     let mut chords: BTreeMap<usize, Vec<(Glyph, Option<bool>)>> = BTreeMap::new();
     let mut loose = Vec::new();
     for h in &heads {
+        // (a square breve with a stem is a longa: held past its bar, for as long as the music
+        // says, which the format has no length for)
+        let edge = |v: &VLine| (v.x - h.x0).abs().min((v.x - h.x1).abs()) < 0.3 * sp;
+        let on_it = |v: &VLine| v.y0 - 0.6 * sp <= h.y && h.y <= v.y1 + 0.6 * sp;
+        if h.code == 0xE0A1 && !as_seen && stems.iter().any(|v| edge(v) && on_it(v)) {
+            return Err(Untaken::new("a longa, held for longer than its bar"));
+        }
         // a whole note has no stem (one beside another note's stem is not on it)
         if smufl::head(h.code).is_some_and(|d| d >= Q::int(4)) {
             loose.push(*h);
@@ -817,7 +850,10 @@ pub fn read_staff_bar(
             h.code = 0xE0B1;
         }
         // stemless: whole notes
-        if smufl::head(h.code).is_none_or(|d| d < Q::int(4)) && !stemless_grace(&h, &heads, sp) {
+        if smufl::head(h.code).is_none_or(|d| d < Q::int(4))
+            && !stemless_grace(&h, &heads, sp)
+            && !as_seen
+        {
             return Err(Untaken::new("a notehead without its stem"));
         }
         if let Some(c) = out.iter_mut().find(|c| {
@@ -925,7 +961,7 @@ pub fn read_staff_bar(
     let two_stemmed = heads_on_two_stems(&out);
     for c in out.iter_mut() {
         let kinds: BTreeSet<u32> = c.heads.iter().map(|h| h.code).collect();
-        if kinds.len() > 1 {
+        if kinds.len() > 1 && !as_seen {
             return Err(Untaken::new("noteheads of two kinds on one stem"));
         }
         let slashes = c.stem.as_ref().map(slashes_on).unwrap_or_default();
@@ -1293,7 +1329,7 @@ pub fn read_staff_bar(
     editorial_signs(&mut out, &mut accs, &inside, bottom, sp);
     accs.append(&mut said);
     crate::doubt::unclaimed_signs(&mut out, &accs, sp);
-    if out.iter().any(|c| unison_on_one_stem(c, sp)) {
+    if !as_seen && out.iter().any(|c| unison_on_one_stem(c, sp)) {
         return Err(Untaken::new("two heads at one place on one stem"));
     }
     out.sort_by(|a, b| a.x.total_cmp(&b.x).then((!a.is_note()).cmp(&!b.is_note())));
@@ -4650,6 +4686,47 @@ mod tests {
         let clefs = [(f64::MIN, "treble")];
         let evs = read_staff_bar(&pg, &glyphs, &staff_at_20(), 0.0, 30.0, 1.0, &clefs).unwrap();
         assert!(ink(&evs).is_empty(), "{:?}", ink(&evs));
+    }
+
+    #[test]
+    fn a_longa_is_not_taken_for_a_breve_but_seen_as_one() {
+        // a square breve; then with a stem at its right edge, a longa
+        let breve = head(0xE0A1, 5.0, 22.0);
+        let read = |vlines: Vec<VLine>, as_seen: bool| {
+            let pg = Page {
+                width: 600.0,
+                size: 4.0,
+                glyphs: vec![breve],
+                vlines,
+                ..Page::default()
+            };
+            let clefs = [(f64::MIN, "treble")];
+            let sides = (0.0, 30.0);
+            staff_bar(&pg, &[breve], &staff_at_20(), sides, 1.0, &clefs, as_seen)
+        };
+        assert_eq!(read(Vec::new(), false).unwrap()[0].dur, Q::int(8));
+        let longa = vec![stem(breve.x1, 22.0, 26.0)];
+        assert!(read(longa.clone(), false).is_err());
+        assert_eq!(read(longa, true).unwrap()[0].dur, Q::int(8));
+    }
+
+    #[test]
+    fn a_head_with_no_stem_is_as_long_as_its_kind_in_a_guess() {
+        let chant = [head(0xE0A4, 5.0, 22.0), head(0xE0A4, 12.0, 21.0)];
+        let pg = Page {
+            width: 600.0,
+            size: 4.0,
+            glyphs: chant.to_vec(),
+            ..Page::default()
+        };
+        let clefs = [(f64::MIN, "treble")];
+        let (st, sides) = (staff_at_20(), (0.0, 30.0));
+        assert!(staff_bar(&pg, &chant, &st, sides, 1.0, &clefs, false).is_err());
+        let seen = staff_bar(&pg, &chant, &st, sides, 1.0, &clefs, true).unwrap();
+        assert_eq!(
+            seen.iter().map(|e| e.dur).collect::<Vec<_>>(),
+            [Q::ONE, Q::ONE]
+        );
     }
 
     #[test]

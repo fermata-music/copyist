@@ -35,7 +35,7 @@ for i in m.ids():
     unread = set()
     feats = collections.defaultdict(list)
     for l in lines:
-        if l.startswith("unread\t"):
+        if l.startswith(("unread\t", "guessed\t")):
             _, b, st, _ = l.split("\t", 3); unread.add((b, st))
         elif l.startswith("FEAT\t"):
             _, b, st, f = (l.split("\t") + [""])[:4]; feats[(b, st)].append(f)

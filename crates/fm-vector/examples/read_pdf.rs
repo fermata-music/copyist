@@ -39,7 +39,10 @@ fn main() {
                 r.syllables,
                 match r.unread.len() {
                     0 => String::new(),
-                    n => format!(", {n} staves' bars not read"),
+                    n => {
+                        let guessed = r.unread.iter().filter(|u| u.guessed).count();
+                        format!(", {n} staves' bars not sure ({guessed} guessed)")
+                    }
                 }
             );
             for u in &r.unread {
@@ -68,7 +71,8 @@ fn main() {
                 } else {
                     format!("{place}\t{}", beside.join(" || "))
                 };
-                println!("unread\t{}\t{}\t{}{place}", u.bar, u.staff, u.why);
+                let what = if u.guessed { "guessed" } else { "unread" };
+                println!("{what}\t{}\t{}\t{}{place}", u.bar, u.staff, u.why);
             }
             // (FMV_OPTIONS: the unread bars' options, a line of JSON each, by the .fmn's name)
             if let Ok(dir) = std::env::var("FMV_OPTIONS") {

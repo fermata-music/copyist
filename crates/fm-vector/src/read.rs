@@ -47,7 +47,10 @@ pub struct Reading {
     pub(crate) marks: Vec<crate::review::NoteMark>,
 }
 
-/// A staff's bar that could not be read.
+/// The pitches tied on from each staff's voices, by place.
+type Ties = BTreeMap<(String, usize), BTreeMap<i32, i32>>;
+
+/// A staff's bar that could not be read for sure.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Unread {
@@ -63,6 +66,10 @@ pub struct Unread {
     /// note set between two staves, or beamed from one to the other, may have been given to
     /// either.
     pub beside: Vec<(String, Place)>,
+    /// The bar is given as the reader's best guess (`guess.rs`), to be checked; else it is left
+    /// as a rest.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub guessed: bool,
 }
 
 /// A staff's bar on its page, and the notes and rests seen in it. Their pitches are sure (a
@@ -177,6 +184,8 @@ struct Carry {
     twins: crate::repeats::Twins,
     /// With `FMV_OPTIONS` set, what each staff's bar was seen as (`options.rs`).
     seen: BTreeMap<(i64, String), crate::options::Seen>,
+    /// What was seen in the system's bars, for a guess at one the compiler will not have.
+    seen_here: BTreeMap<(i64, String), crate::options::Seen>,
     /// The system being read (0-based) and its page, the system of each bar, and for a review
     /// each note read (`review.rs`).
     system: usize,
@@ -716,6 +725,11 @@ fn read_pass(
             .collect();
         carry.system = si;
         carry.page = sys.page;
+        // (and of the system before: a curve that ran on from it may cost its last bar)
+        let before = bar_systems_from(&carry.bar_systems, si);
+        carry
+            .seen_here
+            .retain(|k, _| before.is_some_and(|b| k.0 >= b));
         carry.second_printed = (systems.get(si + 1))
             .filter(|_| first_piece)
             .and_then(|s| printed_number(&pages[s.page], s));
@@ -731,7 +745,7 @@ fn read_pass(
             &sung,
         )
         .map_err(|u| at(u.0))?;
-        // the parts the page does not tell apart here: their bars are left as rests
+        // the parts the page does not tell apart here: their bars are a guess, by the likeliest
         // (a short system whose staves fit no choice of the parts at all: which parts it shows
         // is not known, so none of its bars is told)
         let fits_none = sys.staves.len() < all_names.len() && told.is_none() && shown[si].is_none();
@@ -760,13 +774,15 @@ fn read_pass(
             let staves: Vec<String> = (doubted.iter())
                 .flat_map(|&j| parts[j].staff_names())
                 .collect();
-            let bars = read.leave_untold(&staves, &carry.unread);
+            let bars = read.untold(&staves, &carry.unread);
             if !carry.partial && !bars.is_empty() {
                 return Err(at(why(&staves[0])));
             }
-            carry
-                .unread
-                .retain(|u| !(bars.contains(&u.bar) && staves.contains(&u.staff)));
+            let (here, kept) = std::mem::take(&mut carry.unread)
+                .into_iter()
+                .partition(|u| bars.contains(&u.bar) && staves.contains(&u.staff));
+            carry.unread = kept;
+            let blank: Vec<Unread> = here;
             for &bar in &bars {
                 untold.extend(staves.iter().map(|staff| Unread {
                     bar,
@@ -774,6 +790,8 @@ fn read_pass(
                     why: format!("bar {bar}, {}", why(staff)),
                     place: None,
                     beside: Vec::new(),
+                    guessed:
+                        !(blank.iter()).any(|u| u.bar == bar && u.staff == *staff && !u.guessed),
                 }));
             }
         }
@@ -909,6 +927,43 @@ fn read_pass(
                 break;
             }
         }
+        // (each is given as the best guess at it that the compiler will have)
+        let mut guesses: Vec<(String, String, Vec<String>)> = Vec::new();
+        if check(&done, &notes_text).is_ok() {
+            let here = |u: &&mut Unread| !u.guessed && u.bar >= first;
+            for u in blanked
+                .iter_mut()
+                .chain(carry.unread.iter_mut().filter(here))
+            {
+                let Some(seen) = carry.seen_here.get(&(u.bar, u.staff.clone())) else {
+                    continue;
+                };
+                // (as long as the bar, or as the compiler says the bar's other voices are)
+                let lens = std::iter::once(seen.len).chain(others_last(&u.why));
+                for len in lens {
+                    let seen = crate::options::Seen {
+                        len,
+                        ..seen.clone()
+                    };
+                    let lines = crate::guess::of(&seen, &u.staff)
+                        .and_then(|vs| crate::options::lines_of(&vs, &u.staff, &seen));
+                    let Some(lines) = lines else {
+                        continue;
+                    };
+                    let bar = u.bar.to_string();
+                    let (mut with, mut with_done) = (notes_text.clone(), done.clone());
+                    let here = in_place_of_rest(&mut with, &bar, &u.staff, &lines);
+                    if (here || in_place_of_rest(&mut with_done, &bar, &u.staff, &lines))
+                        && check(&with_done, &with).is_ok()
+                    {
+                        (notes_text, done) = (with, with_done);
+                        u.guessed = true;
+                        guesses.push((bar, u.staff.clone(), lines));
+                        break;
+                    }
+                }
+            }
+        }
         check(&done, &notes_text).map_err(|e| {
             #[cfg(not(target_arch = "wasm32"))]
             if let Ok(p) = std::env::var("FMV_REFUSED") {
@@ -937,6 +992,9 @@ fn read_pass(
             for u in &blanked {
                 rest_staff_bar(&mut with, &u.bar.to_string(), |base| base == u.staff);
             }
+            for (bar, staff, lines) in &guesses {
+                in_place_of_rest(&mut with, bar, staff, lines);
+            }
             let mut tries = 0;
             while let Err(e) = check(&done, &with) {
                 tries += 1;
@@ -964,6 +1022,12 @@ fn read_pass(
                     si + 1,
                     e.lines().last().unwrap_or("")
                 )),
+            }
+        }
+        // (a bar the compiler would have no guess for is a rest)
+        for b in blanked.iter().filter(|b| !b.guessed) {
+            for u in carry.unread.iter_mut().chain(&mut untold) {
+                u.guessed &= !(u.bar == b.bar && u.staff == b.staff);
             }
         }
         carry.unread.append(&mut blanked);
@@ -1010,7 +1074,8 @@ fn read_pass(
         .twins
         .close(|bar, staff| unread.iter().any(|u| u.bar == bar && u.staff == staff));
     notices.extend(carry.twins.said());
-    if unread.len() as f64 > max_unread * staff_bars as f64 {
+    let blank = unread.iter().filter(|u| !u.guessed).count();
+    if blank as f64 > max_unread * staff_bars as f64 {
         return Err(Refusal {
             system: first_unread,
             why: format!(
@@ -1038,7 +1103,10 @@ fn read_pass(
             .collect();
     }
     for u in &unread {
-        notices.push(format!("not read, left as a rest: {}", u.why));
+        notices.push(match u.guessed {
+            true => format!("not sure, the best guess given: {}", u.why),
+            false => format!("not read, left as a rest: {}", u.why),
+        });
     }
     let opened = crate::together::opening_clefs(&done);
     if opened != done && fm_transcribe::compile(&opened).is_ok() {
@@ -1531,13 +1599,13 @@ impl SystemRead {
         (out, score, own, said)
     }
 
-    /// The bars of `staves` left as bars' rests, with nothing carried out of them: staves the
-    /// page does not tell apart in this system (`shown.rs`). A bar in which each of them that is
-    /// shown rests throughout (as read, and not listed in `unread`) is kept: there every part
-    /// they may be rests, shown or not. The numbers of the bars left.
-    fn leave_untold(&mut self, staves: &[String], unread: &[Unread]) -> Vec<i64> {
+    /// The numbers of the bars of `staves` in doubt, and nothing carried out of them: staves the
+    /// page does not tell apart in this system (`shown.rs`). Their notes stay, as a guess. A bar
+    /// in which each of them that is shown rests throughout (as read, and not listed in `unread`)
+    /// is not in doubt: there every part they may be rests, shown or not.
+    fn untold(&mut self, staves: &[String], unread: &[Unread]) -> Vec<i64> {
         let mut numbers = Vec::new();
-        for bar in self.bars.iter_mut() {
+        for bar in &self.bars {
             let span = bar.number..bar.number + bar.rests.max(1);
             let sounds = self.names.iter().enumerate().any(|(i, name)| {
                 staves.contains(name)
@@ -1548,13 +1616,6 @@ impl SystemRead {
                 continue;
             }
             numbers.extend(span);
-            for (i, name) in self.names.iter().enumerate() {
-                if staves.contains(name) {
-                    let (n, d) = bar.times[i];
-                    let rest = bar_rest(Q::new(4 * n, d), bar.left);
-                    bar.staves[i] = (vec![format!("{name}: R")], vec![rest]);
-                }
-            }
         }
         self.slurs_out.retain(|k, _| !staves.contains(k));
         self.slur_stems.retain(|k, _| !staves.contains(k));
@@ -2813,6 +2874,7 @@ fn read_system(
     let multis: Vec<Vec<(f64, f64)>> = mine.iter().map(|st| multi_rests(pg, st, sp)).collect();
     // the staves' bars with nothing read in them, each with its left and right
     let mut empties: BTreeMap<(usize, usize), (f64, f64)> = BTreeMap::new();
+    let mut as_seen: BTreeMap<(usize, usize), Vec<Ev>> = BTreeMap::new();
     for b in 0..groups.len() {
         let l = if b > 0 {
             edges[b]
@@ -2901,10 +2963,23 @@ fn read_system(
                         why: e.0,
                         place: None,
                         beside: Vec::new(),
+                        guessed: false,
                     });
                     let mut rest = Ev::spacer(len_of(i, b), l);
                     rest.rest = crate::staff::Rest::Bar;
                     per_bar[b].push(vec![rest]);
+                    // (what stands in it all the same, for a guess)
+                    let seen = crate::staff::staff_bar_as_seen(
+                        pg,
+                        &staff_glyphs[i],
+                        st,
+                        (l, r),
+                        sp,
+                        &clef_runs[i],
+                    );
+                    if let Ok(seen) = seen {
+                        as_seen.insert((b, i), seen);
+                    }
                 }
                 Err(e) => return Err(e),
             }
@@ -2933,6 +3008,7 @@ fn read_system(
                 why,
                 place: None,
                 beside: Vec::new(),
+                guessed: false,
             });
         }
     }
@@ -3945,10 +4021,8 @@ fn read_system(
     let judged_mid = crate::judge::stamps(&all_voices);
     // (with `FMV_OPTIONS`: each staff's reading before the columns set it aside)
     let options_on = crate::options::on();
-    let before_columns = match options_on {
-        true => all_voices.clone(),
-        false => Vec::new(),
-    };
+    // (and for a guess at the bar)
+    let before_columns = all_voices.clone();
     // a staff's bar whose notes do not stand in the columns its starts say is misread: it is
     // timed again by the other staves' columns, or left unread
     // (and a staff's bar not read that stands again in bars that were is read as they were,
@@ -4039,12 +4113,10 @@ fn read_system(
         let mut first_read: Vec<Result<Vec<Vec<Ev>>, String>> = Vec::new();
         for (i, v) in std::mem::take(&mut all_voices[b]).into_iter().enumerate() {
             let len = len_of(i, b);
-            if options_on {
-                first_read.push(match (&v, &before_columns[b][i]) {
-                    (Err(_), Ok(was)) => Ok(was.clone()),
-                    _ => v.clone(),
-                });
-            }
+            first_read.push(match (&v, &before_columns[b][i]) {
+                (Err(_), Ok(was)) => Ok(was.clone()),
+                _ => v.clone(),
+            });
             let v = crate::key::known(keys.at[i][b], v);
             let v = crate::doubt::sure(&per_bar[b][i], &bar_doubts[i], v);
             // (a piece that goes on with the bar before the system's end)
@@ -4098,6 +4170,7 @@ fn read_system(
                         why: e.0,
                         place: None,
                         beside: Vec::new(),
+                        guessed: false,
                     });
                     let mut rest = Ev::spacer(len, edges[b]);
                     rest.rest = crate::staff::Rest::Bar;
@@ -4147,6 +4220,63 @@ fn read_system(
                 blank_if_bar_rest(vs, if pickup || short { held * whole } else { whole });
             }
         }
+        // what the reader saw of a staff's bar
+        let seen_of = |i: usize, len: Q, ties: &Ties| {
+            let name = &names[i];
+            let as_seen = as_seen.get(&(b, i));
+            crate::options::Seen {
+                events: as_seen.unwrap_or(&per_bar[b][i]).clone(),
+                read: match as_seen {
+                    Some(_) => Err("only as seen".to_string()),
+                    None => first_read[i].clone(),
+                },
+                part: name.split('.').next().unwrap_or(name).to_string(),
+                others: (0..per_bar[b].len())
+                    .filter(|&j| j != i)
+                    .map(|j| {
+                        let part = names[j].split('.').next().unwrap_or(&names[j]);
+                        let read = readable[j].as_ref().ok().cloned();
+                        (part.to_string(), per_bar[b][j].clone(), read)
+                    })
+                    .collect(),
+                sp,
+                len,
+                right: r,
+                fifths: keys.at[i][b].unwrap_or(fifths),
+                beat: if times.at[i][b].1 == 8 && times.at[i][b].0 % 3 == 0 {
+                    Q::new(3, 2)
+                } else {
+                    Q::ONE
+                },
+                ties_in: (1..=4)
+                    .filter_map(|k| ties.get(&(name.clone(), k)))
+                    .flat_map(|t| t.iter().map(|(&p, &a)| (p, a)))
+                    .collect(),
+                signs_before: match b {
+                    0 => BTreeMap::new(),
+                    _ => (per_bar[b - 1][i].iter())
+                        .flat_map(|e| e.accs.iter().map(|(&p, &(a, _))| (p, a)))
+                        .collect(),
+                },
+            }
+        };
+        // a bar not read is given as the best guess at it, as long as the bar is
+        for (i, vs) in voices_per_staff.iter_mut().enumerate() {
+            let listed = |u: &&mut Unread| u.bar == number && u.staff == names[i];
+            let Some(u) = carry.unread.iter_mut().find(listed) else {
+                continue;
+            };
+            let whole = len_of(i, b);
+            let len = if pickup || short { held * whole } else { whole };
+            if let Some(mut guess) = crate::guess::of(&seen_of(i, len, &ties), &names[i]) {
+                // (the ottava lines its rest had)
+                if let Some(first) = guess.first_mut().and_then(|v| v.first_mut()) {
+                    first.before = vs[0][0].before.clone();
+                }
+                *vs = guess;
+                u.guessed = true;
+            }
+        }
         // the pedal's marks, into the voices as read
         let pedals: Vec<&marks::PedalMark> = placed.pedals.iter().filter(|m| m.bar == b).collect();
         let unread_here =
@@ -4186,6 +4316,7 @@ fn read_system(
                         why: format!("bar {number}, {name}: {}", e.0),
                         place: None,
                         beside: Vec::new(),
+                        guessed: false,
                     });
                     let mut rest = Ev::spacer(len, edges[b]);
                     rest.rest = crate::staff::Rest::Bar;
@@ -4211,42 +4342,16 @@ fn read_system(
                     "bar {number}, {name}: read as bar {twin}, where the same notes stand the same way"
                 ));
             }
+            let seen = seen_of(i, len, &ties);
             if options_on {
-                let seen = crate::options::Seen {
-                    events: per_bar[b][i].clone(),
-                    read: first_read[i].clone(),
-                    part: name.split('.').next().unwrap_or(name).to_string(),
-                    others: (0..per_bar[b].len())
-                        .filter(|&j| j != i)
-                        .map(|j| {
-                            let part = names[j].split('.').next().unwrap_or(&names[j]);
-                            let read = readable[j].as_ref().ok().cloned();
-                            (part.to_string(), per_bar[b][j].clone(), read)
-                        })
-                        .collect(),
-                    sp,
-                    len,
-                    right: r,
-                    fifths: keys.at[i][b].unwrap_or(fifths),
-                    beat,
-                    ties_in: (1..=4)
-                        .filter_map(|k| ties.get(&(name.clone(), k)))
-                        .flat_map(|t| t.iter().map(|(&p, &a)| (p, a)))
-                        .collect(),
-                    signs_before: match b {
-                        0 => BTreeMap::new(),
-                        _ => (per_bar[b - 1][i].iter())
-                            .flat_map(|e| e.accs.iter().map(|(&p, &(a, _))| (p, a)))
-                            .collect(),
-                    },
-                };
-                carry.seen.insert((number, name.clone()), seen);
+                carry.seen.insert((number, name.clone()), seen.clone());
                 if crate::review::on() {
                     let fifths = keys.at[i][b].unwrap_or(fifths);
                     let marks = crate::review::marks_of(&vs, number, name, carry.page, fifths);
                     carry.marks.extend(marks);
                 }
             }
+            carry.seen_here.insert((number, name.clone()), seen);
             let mut lines = Vec::new();
             let tied_in = ties_into(&mut ties, name, vs.len());
             let held_in = held_over.remove(name).unwrap_or_default();
@@ -4898,6 +5003,7 @@ fn blank_bar(text: &mut String, msg: &str) -> Option<Unread> {
         why: format!("bar {number}, {}: {}", part_staff, &msg[at + 1..]),
         place: None,
         beside: Vec::new(),
+        guessed: false,
     })
 }
 
@@ -4946,6 +5052,7 @@ fn blank_named(done: &mut String, text: &mut String, msg: &str) -> Option<Vec<Un
                     staff: name,
                     place: None,
                     beside: Vec::new(),
+                    guessed: false,
                 });
             }
         }
@@ -4989,6 +5096,7 @@ fn blank_line(done: &str, text: &mut String, msg: &str) -> Option<Unread> {
         staff,
         place: None,
         beside: Vec::new(),
+        guessed: false,
     })
 }
 
@@ -5071,6 +5179,51 @@ fn rest_staff_bar(text: &mut String, bar: &str, mine: impl Fn(&str) -> bool) -> 
     }
     *text = out;
     Some(staff)
+}
+
+/// How long the compiler says a bar or its other voices are, where it would not have a staff's:
+/// "lasts 2 quarter(s), other voices 1 quarter(s)", "lasts 3/2 quarter(s), the bar 9/4 quarter(s)".
+fn others_last(why: &str) -> Option<Q> {
+    let at = [" other voices ", " the bar "]
+        .iter()
+        .find_map(|k| why.find(k).map(|at| at + k.len()))?;
+    let said = why[at..].split_once(" quarter(s)")?.0;
+    let (n, d) = said.split_once('/').unwrap_or((said, "1"));
+    Some(Q::new(n.parse().ok()?, d.parse().ok().filter(|d| *d > 0)?))
+}
+
+/// The first bar of the system before system `si`, by each bar's system.
+fn bar_systems_from(systems: &BTreeMap<i64, usize>, si: usize) -> Option<i64> {
+    let before = si.checked_sub(1)?;
+    (systems.iter())
+        .filter(|(_, s)| **s == before)
+        .map(|(b, _)| *b)
+        .min()
+}
+
+/// Bar `bar`'s rest in `staff` ([`rest_staff_bar`]) replaced by `lines`, the ottava marks it kept
+/// kept still. Whether it was there.
+fn in_place_of_rest(text: &mut String, bar: &str, staff: &str, lines: &[String]) -> bool {
+    let mut in_bar = false;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        if let Some(n) = line.strip_prefix("bar ") {
+            in_bar = n.split_whitespace().next() == Some(bar);
+        } else if let Some((label, body)) = line.split_once(':').filter(|_| in_bar) {
+            let marks = body.trim().strip_suffix('R');
+            if let (true, Some(marks)) = (label == staff, marks) {
+                let mut lines = lines.to_vec();
+                if let Some((label, body)) = lines.first().and_then(|l| l.split_once(": ")) {
+                    lines[0] = format!("{label}: {marks}{body}", marks = marks.trim_start());
+                }
+                let to = at + line.len();
+                text.replace_range(at..to, &format!("{}\n", lines.join("\n")));
+                return true;
+            }
+        }
+        at += line.len();
+    }
+    false
 }
 
 /// The staves' bars that stand under an ottava line in `text` (from bar `from` on, if given), as
@@ -5156,6 +5309,7 @@ fn without_lines_or_bars(
                 staff: name,
                 place: None,
                 beside: Vec::new(),
+                guessed: false,
             });
         }
     }
@@ -6440,9 +6594,32 @@ mod tests {
     }
 
     #[test]
-    fn a_doubted_staff_s_bars_are_left_where_it_sounds() {
-        // a voice the page does not tell from another: its bars with notes are left as rests,
-        // a bar it rests through is kept (both voices rest there), and so is the piano's
+    fn the_compiler_says_how_long_a_bar_s_other_voices_are() {
+        let said = "bar 0, P.2: lasts 2 quarter(s), other voices 9/8 quarter(s)";
+        assert_eq!(others_last(said), Some(Q::new(9, 8)));
+        let said = "bar 1, P.2: lasts 3/2 quarter(s), the bar 4 quarter(s) (4/4); a pickup bar";
+        assert_eq!(others_last(said), Some(Q::int(4)));
+        assert_eq!(others_last("bar 1, V: a notehead without its stem"), None);
+    }
+
+    #[test]
+    fn a_guess_goes_where_the_bar_s_rest_stood() {
+        let mut text = "bar 3\nV: c5/1\n\nbar 4\nV: c5/1\nP.1: \\8va R\nP.2: R\n".to_string();
+        let lines = ["P.1: g4/1".to_string(), "P.1/2: c4/1".to_string()];
+        assert!(!in_place_of_rest(&mut text, "3", "P.1", &lines));
+        assert!(in_place_of_rest(&mut text, "4", "P.1", &lines));
+        assert_eq!(
+            text,
+            "bar 3\nV: c5/1\n\nbar 4\nV: c5/1\nP.1: \\8va g4/1\nP.1/2: c4/1\nP.2: R\n"
+        );
+        // (a bar that is no rest is left alone)
+        assert!(!in_place_of_rest(&mut text, "4", "V", &lines));
+    }
+
+    #[test]
+    fn a_doubted_staff_s_bars_are_in_doubt_where_it_sounds() {
+        // a voice the page does not tell from another: its bars with notes are in doubt, their
+        // notes kept as a guess; a bar it rests through is not (both voices rest there)
         let mut note = Ev::spacer(Q::int(4), 20.0);
         note.heads.push(glyph(0xE0A2, 19.0, 21.0, 5.0));
         let rest = Ev::spacer(Q::int(4), 20.0);
@@ -6505,9 +6682,10 @@ mod tests {
             why: String::new(),
             place: None,
             beside: Vec::new(),
+            guessed: false,
         }];
-        assert_eq!(sys.leave_untold(&["V".to_string()], &unread), [1, 3]);
-        assert_eq!(sys.bars[0].staves[0].0, ["V: R"]);
+        assert_eq!(sys.untold(&["V".to_string()], &unread), [1, 3]);
+        assert_eq!(sys.bars[0].staves[0].0, ["V: c5/1"]);
         assert_eq!(sys.bars[1].staves[0].0, ["V: c5/1"]);
         assert_eq!(sys.bars[0].staves[1].0, ["P.1: c5/1"]);
         assert!(sys.slurs_out.is_empty());
