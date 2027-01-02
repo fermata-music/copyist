@@ -823,6 +823,12 @@ work above:
   figured bass whose numbers are taken for tuplets; `c34`'s sixth staff slips a bar; `c14` is chant. A time signature that
   alternates, misread as one (33/42), leaves its bars no guess that fits.
 
+Merged the same day, and golden frozen again: 341 readings of the 399 before moved (gen 281, realopen
+6, cpdl 50, synth 4), most in their parts' names, tempos and words; the texts compiled go from 809 to
+812. The golden before is kept beside it as `before-luna-2027-01-01`. The laws found one fault on the
+way: a sextuplet, now written 6 in the time of 4 as it is printed, was read back as 3 in the time of
+2. No kept-back set was scored.
+
 ## The review: what is left to a person
 
 A bar left unread can be put to a person with the readings the reader could make of it
