@@ -26,8 +26,8 @@ and are kept outside the repository, so this check cannot run in CI: whoever mer
 frozen readings ("golden") are what the reader at `main` gives, always: `same.py` at `main` says
 SAME. A merge that would leave it DIFFERENT is not pushed until golden is frozen again for it.
 
-`GOLDEN` below is the golden of the sets worked on. The kept-back sets have no part in these
-steps: they are scored by `held.py` alone, when a body of work is finished (see the sets).
+`GOLDEN` below is the golden of the sets worked on. The kept-back sets have a part in the last step
+alone: they are scored by `held.py`, before a changed reader is pushed (see the sets).
 
 1. **Before**: `python tools/same/same.py GOLDEN` at `main` says SAME. If it does not, `main` has
    moved without its check: find the merge that did it and settle that first.
@@ -47,6 +47,11 @@ steps: they are scored by `held.py` alone, when a body of work is finished (see 
    again** where readings moved (the old one kept beside it, dated), and write the day's entry in
    `docs/quality.md`: what moved, in which sets, and what is known and not mended.
 6. **After**: `same.py GOLDEN` at the new `main` says SAME.
+7. **Before the push**: where the reader changed, the merged `main` is scored on every kept-back set
+   by `held.py`, against the line in the ledger of the `main` last pushed (a set with no such line
+   has that `main` scored first). A major regression on any of them stops the push: fewer bars
+   right, or more wrong, than a few scores' odd bars account for. Gather merges, so that a push is
+   worth its line in each ledger. A push of docs, tests or tools alone needs no scoring.
 
 A merge made where the sets are not at hand (a cloud session, a phone) is a merge of docs, tests
 or tools only. A change to `crates/` waits for the check.
@@ -61,7 +66,7 @@ or tools only. A change to `crates/` waits for the check.
   - *Worked on* (`work`, `open`: the working set, `realopen`, `cpdl`): opened, studied, tuned
     on. Its figure says the work was done, not that it holds elsewhere.
   - *Kept back* (`kept`: `held`, `fresh`, `fresh2`, `realheld`, `cpdlheld`): scored to confirm a
-    finished body of work (not every merge: every look at a kept-back set is a line in its
+    finished body of work before it is pushed (not every merge: every look at a kept-back set is a line in its
     ledger, and a set has ten), by `python tools/measure/held.py GOLDEN SET` and no other way.
     It sets each score's counts beside the scoring before: a score with more wrong bars than it
     had is reproduced on a set that may be looked into, or in a test, before the work is called

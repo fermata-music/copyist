@@ -827,7 +827,22 @@ Merged the same day, and golden frozen again: 341 readings of the 399 before mov
 6, cpdl 50, synth 4), most in their parts' names, tempos and words; the texts compiled go from 809 to
 812. The golden before is kept beside it as `before-luna-2027-01-01`. The laws found one fault on the
 way: a sextuplet, now written 6 in the time of 4 as it is printed, was read back as 3 in the time of
-2. No kept-back set was scored.
+2.
+
+**The kept-back sets** (`held.py`), scored on this main (05876f4) and, for a baseline, on the one
+before (b795365); this was done after the push, and from now on is done before it (`CONTRIBUTING.md`):
+
+| | right | wrong | unread | of the bars given as read, right |
+| --- | --- | --- | --- | --- |
+| `cpdlheld` | 12,509 to 12,556 | 381 to 333 | 896 to 897 | 97.04% to 97.42% |
+| `realheld` | 1,390, the same | 158, the same | 25, the same | 89.79% |
+| `held` | 31,684 to 31,687 | 162 to 160 | 403 to 402 | 99.49% to 99.50% |
+| `fresh` | 56,106 to 56,477 | 282, the same | 1,136 to 765 | 99.50% |
+| `fresh2` | 48,743 to 48,742 | 213 to 211 | 693 to 696 | 99.56% to 99.57% |
+
+Three scores have more wrong bars than they had: `cpdlheld`'s h36 (61 to 64, with 2 more right) and
+h48 (4 to 5, with 1 fewer right), and `fresh`'s 0167 (2 to 4, with 358 more right). They are not
+reproduced elsewhere yet.
 
 ## The review: what is left to a person
 
