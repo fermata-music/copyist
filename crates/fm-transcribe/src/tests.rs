@@ -198,6 +198,9 @@ fn a_tuplet_keeps_its_own_ratio() {
     let x = ok("bar 1\nV: R\nP.1: 12:8{ c5/32 d5 e5 f5 g5 a5 b5 a5 g5 f5 e5 d5 } c5/4\nP.2: R\n");
     assert!(x.contains("<actual-notes>12</actual-notes><normal-notes>8</normal-notes>"));
     assert!(!x.contains("<actual-notes>3</actual-notes>"));
+    // and read back it is written the same
+    let read = fm_score::musicxml::read::read(&x).unwrap();
+    assert_eq!(fm_score::musicxml::splice::write_anew(&read).unwrap(), x);
 }
 
 #[test]

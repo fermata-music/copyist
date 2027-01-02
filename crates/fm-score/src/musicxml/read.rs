@@ -1811,6 +1811,11 @@ impl<'t> Reader<'t> {
                 }
                 let r = match given {
                     Some(r) => *r,
+                    // (one tuplet alone: its own ratio as written, 6 in the time of 4 too)
+                    None if level == 1 && tuplet_starts.len() == 1 && !alternating => n
+                        .time_modification
+                        .as_ref()
+                        .map_or((1, 1), |t| (t.actual, t.normal)),
                     None => {
                         // (what the note's ratio leaves of those open)
                         let open = state
