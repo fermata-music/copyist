@@ -677,7 +677,20 @@ fn one_reading(
                         at.len() == len && at.windows(2).all(|w| w[1] == w[0] + 1)
                     })
                 });
-                if !whole || beside.against(&voices, sp) {
+                // (nor a printed rest left plain among a voice's tuplets, where time is made up
+                // in that voice: the rest is a tuplet's whose other notes are on the part's
+                // other staff)
+                let plain_rest_among = |v: &Vec<Ev>| {
+                    let in_tuplet = |e: &Ev| timed(e) && !e.tuplets.is_empty();
+                    v.iter().any(|e| e.rest == Rest::Blank)
+                        && (0..v.len()).any(|k| {
+                            matches!(v[k].rest, Rest::Printed(_))
+                                && v[k].tuplets.is_empty()
+                                && v[..k].iter().any(in_tuplet)
+                                && v[k + 1..].iter().any(in_tuplet)
+                        })
+                };
+                if !whole || beside.against(&voices, sp) || voices.iter().any(plain_rest_among) {
                     return None;
                 }
                 // the columns show every run; or one of them, where the bar is nothing but
@@ -1221,6 +1234,58 @@ mod tests {
         // the part's other staff unread: a voice may pass between the two, and nothing is read
         other.staves[2] = None;
         assert!(unnumbered(&evs, &[], &other, &bar(&n, &seen, 3)).is_none());
+    }
+
+    #[test]
+    fn a_rest_among_a_voice_s_triplets_is_not_left_plain_beside_made_up_time() {
+        // 4/4, a hand's two voices: four quarters stemmed up; under them triplet eighths
+        // stemmed down, the third beat's triplet a rest here whose two notes are on the part's
+        // other staff. Read as a plain eighth rest and half a beat of hidden time, the bar adds
+        // up: it is not read so.
+        let t = Q::new(1, 3);
+        let low = |x: f64| {
+            let mut e = note(x, half(), false);
+            e.heads[0].y = 24.0;
+            e
+        };
+        let mut evs = vec![
+            note(1.3, Q::ONE, true),
+            rest(1.3, half()),
+            low(4.2),
+            low(6.9),
+            low(9.6),
+            note(9.6, Q::ONE, true),
+            low(12.5),
+            low(14.0),
+            note(16.9, Q::ONE, true),
+            rest(16.9, half()),
+            low(25.2),
+            note(25.2, Q::ONE, true),
+            low(26.7),
+            low(29.6),
+        ];
+        for (k, beam) in [
+            (2, 1),
+            (3, 1),
+            (4, 2),
+            (6, 2),
+            (7, 2),
+            (10, 3),
+            (12, 3),
+            (13, 3),
+        ] {
+            evs[k].beam_polys.insert(beam);
+        }
+        // a triplet marked before on the staff: a rest and two beamed eighths
+        let mut marked = vec![rest(0.0, t)];
+        marked.extend(beamed_at(&[3.0, 6.0], t, 7));
+        for e in &mut marked {
+            e.tuplets.push((3, 2, 9999));
+        }
+        let (n, seen) = (names(), vec![Vec::new(); 3]);
+        let mut b = bar(&n, &seen, 4);
+        b.right = Some(32.0);
+        assert!(unnumbered(&evs, &marked, &alone(3), &b).is_none());
     }
 
     #[test]
